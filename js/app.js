@@ -253,6 +253,12 @@ function renderFallbackHtmlPreview(docModel, highlightIssues) {
         const p = document.createElement('p');
         p.style.textAlign = b.alignment === 'both' ? 'justify' : b.alignment || 'left';
         for (const r of b.runs || []) {
+          if (r.type === 'tab') {
+            const tabSp = document.createElement('span');
+            tabSp.innerHTML = '&emsp;&emsp;';
+            p.appendChild(tabSp);
+            continue;
+          }
           const sp = document.createElement('span');
           sp.textContent = r.text;
           if (r.bold) sp.style.fontWeight = '700';

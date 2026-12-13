@@ -2,19 +2,22 @@ import * as fflate from 'https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.j
 
 const PT_TO_TWIP = 20;
 const PT_TO_EMU = 12700;
+const MAX_WORD_PAGE_PT = 1584; // Word 22-inch maximum page dimension
 
 function ptToTwips(pt) {
-  return Math.max(0, Math.round((pt || 0) * PT_TO_TWIP));
+  return Math.max(0, Math.min(31680, Math.round((pt || 0) * PT_TO_TWIP)));
 }
 
 function ptToEmu(pt) {
-  return Math.max(12700, Math.round((pt || 10) * PT_TO_EMU));
+  const clamped = Math.max(1, Math.min(1400, pt || 10));
+  return Math.round(clamped * PT_TO_EMU);
 }
 
 function escapeXml(str) {
   if (str == null) return '';
   return String(str)
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -28,6 +31,9 @@ function normalizeHexColor(hex, fallback = '000000') {
 }
 
 function buildRunXml(run, highlightIssues) {
+  if (run.type === 'tab') {
+    return '<w:r><w:tab/></w:r>';
+  }
   const font = escapeXml(run.fontFamily || 'Times New Roman');
   const szHalfPt = Math.max(10, Math.round((run.fontSize || 13) * 2));
   const color = normalizeHexColor(run.color, '000000');
@@ -45,20 +51,6 @@ function buildRunXml(run, highlightIssues) {
 
   const text = escapeXml(run.text || '');
   return `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
-}
-
-function buildDiagnosticBadgeRunXml(labelText) {
-  const safe = escapeXml(` [${labelText}]`);
-  return (
-    `<w:r><w:rPr>` +
-    `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>` +
-    `<w:b/>` +
-    `<w:color w:val="92400E"/>` +
-    `<w:sz w:val="18"/><w:szCs w:val="18"/>` +
-    `<w:highlight w:val="yellow"/>` +
-    `<w:lang w:val="vi-VN"/>` +
-    `</w:rPr><w:t xml:space="preserve">${safe}</w:t></w:r>`
-  );
 }
 
 function buildCommentAnchorPair(commentId, innerXml) {
@@ -110,7 +102,7 @@ function buildShortRuleXml(rule) {
   return (
     `<w:p><w:pPr>` +
     `<w:pBdr><w:bottom w:val="single" w:sz="${sz}" w:space="1" w:color="${color}"/></w:pBdr>` +
-    `<w:spacing w:before="20" w:after="60" w:line="40" w:lineRule="exact"/>` +
+    `<w:spacing w:before="20" w:after="40" w:line="40" w:lineRule="exact"/>` +
     `<w:ind w:left="${ptToTwips(leftInd)}" w:right="${ptToTwips(rightInd)}"/>` +
     `</w:pPr></w:p>`
   );
@@ -122,17 +114,13 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     warningsById.set(w.id, w);
   }
 
+  // Always allocate a unique comment ID per anchor (Word Desktop rejects duplicate commentRangeStart IDs)
   const usedComments = [];
-  const warningToCommentId = new Map();
-  const ensureCommentId = (warningId) => {
+  const allocateCommentId = (warningId) => {
     if (!highlightIssues || !warningId) return null;
-    if (warningToCommentId.has(warningId)) {
-      return warningToCommentId.get(warningId);
-    }
     const w = warningsById.get(warningId);
     if (!w) return null;
     const cid = usedComments.length + 1;
-    warningToCommentId.set(warningId, cid);
     usedComments.push({
       id: cid,
       text: `[Trang ${w.pageNumber}] ${w.title}: ${w.detail}`,
@@ -140,7 +128,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     return cid;
   };
 
-  const mediaFiles = []; // { fileName, rId, bytes }
+  const mediaFiles = [];
   let docPrCounter = 1;
   const registerImage = (bytes) => {
     const idx = mediaFiles.length + 1;
@@ -158,20 +146,13 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     if (block.type === 'image') {
       const { rId, docPrId } = registerImage(block.image.bytes);
       const jc = block.alignment === 'right' ? 'right' : block.alignment === 'left' ? 'left' : 'center';
-      const commentId = ensureCommentId(block.warningId);
+      const commentId = allocateCommentId(block.warningId);
       let inner = buildImageDrawingXml(rId, docPrId, block.image);
-      if (highlightIssues && block.warningId) {
-        const w = warningsById.get(block.warningId);
-        const badgeText = w?.kind === 'vector-graphic'
-          ? 'Cần kiểm tra: Chữ ký/con dấu dạng ảnh (không sửa nét vẽ)'
-          : 'Cần kiểm tra: Hình ảnh nhúng';
-        inner += buildDiagnosticBadgeRunXml(badgeText);
-      }
       if (commentId) {
         inner = buildCommentAnchorPair(commentId, inner);
       }
       return (
-        `<w:p><w:pPr><w:spacing w:before="40" w:after="60"/><w:jc w:val="${jc}"/></w:pPr>` +
+        `<w:p><w:pPr><w:spacing w:before="20" w:after="40"/><w:jc w:val="${jc}"/></w:pPr>` +
         `${inner}</w:p>`
       );
     }
@@ -181,6 +162,11 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       if (block.listKind === 'bullet') {
         pPr += '<w:pStyle w:val="ListParagraph"/>';
         pPr += '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+      }
+      if (block.tabStopsPt && block.tabStopsPt.length > 0) {
+        pPr += `<w:tabs>${block.tabStopsPt
+          .map((pos) => `<w:tab w:val="left" w:pos="${ptToTwips(pos)}"/>`)
+          .join('')}</w:tabs>`;
       }
       const lineVal = Math.max(240, Math.round((block.lineSpacingMultiple || 1.15) * 240));
       pPr += `<w:spacing w:before="${ptToTwips(block.spaceBeforePt)}" w:after="${ptToTwips(block.spaceAfterPt)}" w:line="${lineVal}" w:lineRule="auto"/>`;
@@ -204,8 +190,8 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       let runsXml = (block.runs || [])
         .map((r) => buildRunXml(r, highlightIssues))
         .join('');
-      const commentId = ensureCommentId(block.warningId);
-      if (commentId) {
+      const commentId = allocateCommentId(block.warningId);
+      if (commentId && runsXml) {
         runsXml = buildCommentAnchorPair(commentId, runsXml);
       }
 
@@ -213,8 +199,10 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     }
 
     if (block.type === 'table') {
+      const colWidths = block.colWidthsPt || [];
+      const numCols = colWidths.length || 1;
       const totalWidthTw = ptToTwips(block.widthPt);
-      const gridColsXml = (block.colWidthsPt || [])
+      const gridColsXml = colWidths
         .map((w) => `<w:gridCol w:w="${ptToTwips(w)}"/>`)
         .join('');
 
@@ -232,32 +220,59 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       } else {
         tblBordersXml =
           `<w:tblBorders>` +
-          `<w:top w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:left w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:bottom w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:right w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="475569"/>` +
-          `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="475569"/>` +
+          `<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
           `</w:tblBorders>`;
       }
 
-      const cellPad = block.isDecree30Block ? '60' : '80';
+      const minColW = colWidths.length ? Math.min(...colWidths) : 80;
+      const cellPadLR = minColW < 55 ? '40' : block.isDecree30Block ? '50' : '70';
       const tblPr =
         `<w:tblPr>` +
         `<w:tblW w:w="${totalWidthTw}" w:type="dxa"/>` +
         `<w:jc w:val="center"/>` +
         tblBordersXml +
         `<w:tblLayout w:type="fixed"/>` +
-        `<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="${cellPad}" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="${cellPad}" w:type="dxa"/></w:tblCellMar>` +
+        `<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
         `</w:tblPr>`;
+
+      const tableCommentId = allocateCommentId(block.warningId);
+      let tableCommentAttached = false;
 
       const rowsXml = (block.rows || [])
         .map((row) => {
-          const cellsXml = row
+          // Enforce strict sum(gridSpan) === numCols invariant for Word Desktop compatibility
+          let spanSum = 0;
+          const safeCells = [];
+          for (const cell of row) {
+            const cSpan = Math.max(1, cell.colSpan || 1);
+            if (spanSum + cSpan <= numCols) {
+              safeCells.push(cell);
+              spanSum += cSpan;
+            }
+          }
+          while (spanSum < numCols) {
+            safeCells.push({
+              colIndex: spanSum,
+              colSpan: 1,
+              rowSpan: 1,
+              vMerge: null,
+              borders: null,
+              fill: null,
+              blocks: [],
+            });
+            spanSum += 1;
+          }
+
+          const cellsXml = safeCells
             .map((cell) => {
               let spanWidthPt = 0;
               for (let k = 0; k < (cell.colSpan || 1); k += 1) {
-                spanWidthPt += (block.colWidthsPt || [])[cell.colIndex + k] || 80;
+                spanWidthPt += colWidths[cell.colIndex + k] || 80;
               }
               let tcPr = `<w:tcW w:w="${ptToTwips(spanWidthPt)}" w:type="dxa"/>`;
               if ((cell.colSpan || 1) > 1) {
@@ -290,41 +305,42 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
                 tcPr += '<w:vAlign w:val="center"/>';
               }
 
-              const innerBlocksXml = (cell.blocks || []).map(renderBlock).join('');
-              const safeContent = innerBlocksXml || '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
-              return `<w:tc><w:tcPr>${tcPr}</w:tcPr>${safeContent}</w:tc>`;
+              let innerBlocksXml = (cell.blocks || []).map(renderBlock).join('');
+              if (!innerBlocksXml) {
+                innerBlocksXml = '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
+              }
+              if (tableCommentId && !tableCommentAttached) {
+                tableCommentAttached = true;
+                innerBlocksXml = innerBlocksXml.replace(
+                  /<\/w:p>$/,
+                  `<w:commentRangeStart w:id="${tableCommentId}"/><w:commentRangeEnd w:id="${tableCommentId}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="${tableCommentId}"/></w:r></w:p>`
+                );
+              }
+              return `<w:tc><w:tcPr>${tcPr}</w:tcPr>${innerBlocksXml}</w:tc>`;
             })
             .join('');
           return `<w:tr>${cellsXml}</w:tr>`;
         })
         .join('');
 
-      let out = `<w:tbl>${tblPr}<w:tblGrid>${gridColsXml}</w:tblGrid>${rowsXml}</w:tbl>`;
-      if (highlightIssues && block.warningId) {
-        const cid = ensureCommentId(block.warningId);
-        const w = warningsById.get(block.warningId);
-        const label = w?.title || 'Bảng cần kiểm tra lại cấu trúc';
-        let notePara = buildDiagnosticBadgeRunXml(label);
-        if (cid) notePara = buildCommentAnchorPair(cid, notePara);
-        out += `<w:p><w:pPr><w:spacing w:before="20" w:after="60"/></w:pPr>${notePara}</w:p>`;
-      }
-      return out;
+      return `<w:tbl>${tblPr}<w:tblGrid>${gridColsXml}</w:tblGrid>${rowsXml}</w:tbl>`;
     }
 
     return '';
   };
 
-  // Build header & footer parts if present
   const hasHeader = Boolean(docModel.header && docModel.header.text);
   const hasFooter = Boolean(docModel.footer);
 
-  // Build document body across pages
   const bodyChunks = [];
   const pages = docModel.pages || [];
 
   const buildSectPr = (page, includeHeaderFooterRefs, isLastSection) => {
     const orientAttr = page.orientation === 'landscape' ? ' w:orient="landscape"' : '';
     const m = page.margins || { top: 57, bottom: 57, left: 85, right: 43 };
+    const maxDim = Math.max(page.widthPt || 595, page.heightPt || 842);
+    const scale = maxDim > MAX_WORD_PAGE_PT ? MAX_WORD_PAGE_PT / maxDim : 1;
+
     let xml = '<w:sectPr>';
     if (includeHeaderFooterRefs) {
       if (hasHeader) xml += '<w:headerReference w:type="default" r:id="rIdHdr1"/>';
@@ -333,8 +349,8 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     if (!isLastSection) {
       xml += '<w:type w:val="nextPage"/>';
     }
-    xml += `<w:pgSz w:w="${ptToTwips(page.widthPt)}" w:h="${ptToTwips(page.heightPt)}"${orientAttr}/>`;
-    xml += `<w:pgMar w:top="${ptToTwips(m.top)}" w:right="${ptToTwips(m.right)}" w:bottom="${ptToTwips(m.bottom)}" w:left="${ptToTwips(m.left)}" w:header="450" w:footer="450" w:gutter="0"/>`;
+    xml += `<w:pgSz w:w="${ptToTwips(page.widthPt * scale)}" w:h="${ptToTwips(page.heightPt * scale)}"${orientAttr}/>`;
+    xml += `<w:pgMar w:top="${ptToTwips(m.top * scale)}" w:right="${ptToTwips(m.right * scale)}" w:bottom="${ptToTwips(m.bottom * scale)}" w:left="${ptToTwips(m.left * scale)}" w:header="450" w:footer="450" w:gutter="0"/>`;
     xml += '</w:sectPr>';
     return xml;
   };
@@ -377,7 +393,6 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
     `<w:body>${bodyChunks.join('')}${finalSectPr}</w:body></w:document>`;
 
-  // Relationships
   const docRels = [
     {
       id: 'rIdStyles',
@@ -483,7 +498,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
-    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
+    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
     `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>` +
     `</Relationships>`;
 
@@ -502,7 +517,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
   const appXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">` +
-    `<Application>PDF sang Word Client OOXML</Application>` +
+    `<Application>PDF sang Word v2.0 OOXML</Application>` +
     `</Properties>`;
 
   const stylesXml =
@@ -511,7 +526,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `<w:docDefaults><w:rPrDefault><w:rPr>` +
     `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>` +
     `<w:sz w:val="26"/><w:szCs w:val="26"/><w:lang w:val="vi-VN"/>` +
-    `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+    `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
     `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>` +
     `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>` +
     `<w:style w:type="paragraph" w:styleId="CommentText"><w:name w:val="annotation text"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>` +
