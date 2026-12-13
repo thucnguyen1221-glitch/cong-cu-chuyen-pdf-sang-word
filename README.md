@@ -3,7 +3,7 @@
 - **Kho lưu trữ GitHub công khai:** <https://github.com/thucnguyen1221-glitch/cong-cu-chuyen-pdf-sang-word>
 - **Bản chạy trực tuyến (GitHub Pages):** <https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/>
 
-Ứng dụng web tiếng Việt chạy hoàn toàn trên trình duyệt (HTML, CSS, JavaScript ES Modules qua CDN jsDelivr, không cần bước build) để chuyển tệp `.pdf` sang `.docx` chuẩn OOXML, hỗ trợ thể thức văn bản hành chính Việt Nam theo **Nghị định 30/2020/NĐ-CP**, đồng thời **tô sáng (highlight) và gắn chú thích rõ ràng** những vùng không thể tái tạo hoặc chỉnh sửa trực tiếp (chữ ký tay/con dấu vector, trang scan OCR, lỗi bảng mã phông, bảng không viền suy luận...).
+Ứng dụng web tiếng Việt phiên bản **v2.0** chạy hoàn toàn trên trình duyệt (HTML, CSS, JavaScript ES Modules qua CDN jsDelivr, không cần bước build) để chuyển tệp `.pdf` sang `.docx` chuẩn OOXML với kiến trúc phân tích bố cục đa tầng tương tự `pdf2docx` / Adobe (phân vùng đa cột XY-Cut, điểm dừng Tab nội dòng, ghép nét bảng đứt đoạn, nhận diện bảng chỉ có đường ngang, khử trùng chữ giả đậm faux-bold, chuyển đổi TCVN3/VNI sang Unicode NFC, và hỗ trợ thể thức văn bản hành chính Việt Nam theo **Nghị định 30/2020/NĐ-CP**), đồng thời **tô sáng (highlight) và gắn chú thích rõ ràng** những vùng không thể tái tạo hoặc chỉnh sửa trực tiếp.
 
 ## 1. Cách chạy trên máy cá nhân
 

@@ -1,4 +1,4 @@
-# Toàn bộ mã nguồn: Chuyển PDF sang Word – giữ nguyên định dạng
+# Toàn bộ mã nguồn (v2.0): Chuyển PDF sang Word – giữ nguyên định dạng
 
 ## Tệp `index.html`
 
@@ -15,7 +15,7 @@
   <header class="app-header">
     <div class="container header-inner">
       <div class="header-title-wrap">
-        <div class="brand-badge">OOXML • Nghị định 30/2020/NĐ-CP</div>
+        <div class="brand-badge">v2.0 • Engine bố cục đa tầng chuẩn OOXML &amp; Nghị định 30</div>
         <h1>Chuyển PDF sang Word – giữ nguyên định dạng</h1>
         <p class="subtitle">
           Tái tạo văn bản hành chính Việt Nam thành tệp <code>.docx</code> chỉnh sửa được:
@@ -940,7 +940,7 @@ body {
 }
 
 .preview-grid.view-both .word-preview-host .docx-wrapper > section.docx {
-  zoom: 0.78;
+  zoom: 0.68;
 }
 
 .word-preview-fallback {
@@ -1292,6 +1292,12 @@ function renderFallbackHtmlPreview(docModel, highlightIssues) {
         const p = document.createElement('p');
         p.style.textAlign = b.alignment === 'both' ? 'justify' : b.alignment || 'left';
         for (const r of b.runs || []) {
+          if (r.type === 'tab') {
+            const tabSp = document.createElement('span');
+            tabSp.innerHTML = '&emsp;&emsp;';
+            p.appendChild(tabSp);
+            continue;
+          }
           const sp = document.createElement('span');
           sp.textContent = r.text;
           if (r.bold) sp.style.fontWeight = '700';
@@ -1523,11 +1529,23 @@ for (const btn of els.tabButtons) {
 ```javascript
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc =
+const PDFJS_WORKER_URL =
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+
+function configurePdfWorker() {
+  try {
+    const workerCode = `import '${PDFJS_WORKER_URL}';`;
+    const blob = new Blob([workerCode], { type: 'text/javascript' });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+  } catch {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+  }
+}
+configurePdfWorker();
 
 const OPS = pdfjsLib.OPS;
 const RENDER_SCALE = 2.0;
+const MAX_VECTOR_PRIMITIVES = 25000;
 
 const STROKE_OPS = new Set([
   OPS.stroke,
@@ -1562,6 +1580,22 @@ async function getTesseract() {
     ).then((m) => m.default || m);
   }
   return tesseractModulePromise;
+}
+
+function minVal(arr) {
+  let m = arr[0];
+  for (let i = 1; i < arr.length; i += 1) {
+    if (arr[i] < m) m = arr[i];
+  }
+  return m;
+}
+
+function maxVal(arr) {
+  let m = arr[0];
+  for (let i = 1; i < arr.length; i += 1) {
+    if (arr[i] > m) m = arr[i];
+  }
+  return m;
 }
 
 function mulMatrices(m1, m2) {
@@ -1602,7 +1636,7 @@ function parseColorArgs(args, mode) {
     const scale = arr[0] <= 1 && arr[1] <= 1 && arr[2] <= 1 ? 255 : 1;
     return rgbToHex(arr[0] * scale, arr[1] * scale, arr[2] * scale);
   }
-  if (mode === 'gray') {
+  if (mode === 'gray' && arr.length >= 1) {
     const g = arr[0] <= 1 ? arr[0] * 255 : arr[0];
     return rgbToHex(g, g, g);
   }
@@ -1616,9 +1650,62 @@ function parseColorArgs(args, mode) {
   return null;
 }
 
-function normalizeVietnameseText(raw) {
+// Legacy TCVN3 (.VnTime / .VnArial) -> Unicode mapping for older Vietnamese PDFs
+const TCVN3_MAP = {
+  '\u00B5': 'à', '\u00B8': 'á', '\u00B6': 'ả', '\u00B7': 'ã', '\u00B9': 'ạ',
+  '\u00A8': 'ă', '\u00BB': 'ằ', '\u00BE': 'ắ', '\u00BC': 'ẳ', '\u00BD': 'ẵ', '\u00C6': 'ặ',
+  '\u00A9': 'â', '\u00C7': 'ầ', '\u00CA': 'ấ', '\u00C8': 'ẩ', '\u00C9': 'ẫ', '\u00CB': 'ậ',
+  '\u00AE': 'đ', '\u00A7': 'Đ',
+  '\u00CC': 'è', '\u00D0': 'é', '\u00CE': 'ẻ', '\u00CF': 'ẽ', '\u00D1': 'ẹ',
+  '\u00AA': 'ê', '\u00D2': 'ề', '\u00D5': 'ế', '\u00D3': 'ể', '\u00D4': 'ễ', '\u00D6': 'ệ',
+  '\u00D7': 'ì', '\u00DD': 'í', '\u00D8': 'ỉ', '\u00DC': 'ĩ', '\u00DE': 'ị',
+  '\u00DF': 'ò', '\u00E3': 'ó', '\u00E1': 'ỏ', '\u00E2': 'õ', '\u00E4': 'ọ',
+  '\u00AB': 'ô', '\u00E5': 'ồ', '\u00E8': 'ố', '\u00E6': 'ổ', '\u00E7': 'ỗ', '\u00E9': 'ộ',
+  '\u00AC': 'ơ', '\u00EA': 'ờ', '\u00ED': 'ớ', '\u00EB': 'ở', '\u00EC': 'ỡ', '\u00EE': 'ợ',
+  '\u00EF': 'ù', '\u00F3': 'ú', '\u00F1': 'ủ', '\u00F2': 'ũ', '\u00F4': 'ụ',
+  '\u00AD': 'ư', '\u00F5': 'ừ', '\u00F8': 'ứ', '\u00F6': 'ử', '\u00F7': 'ữ', '\u00F9': 'ự',
+  '\u00FA': 'ỳ', '\u00FD': 'ý', '\u00FB': 'ỷ', '\u00FC': 'ỹ', '\u00FE': 'ỵ',
+  '\u00A1': 'Ă', '\u00A2': 'Â', '\u00A3': 'Ê', '\u00A4': 'Ô', '\u00A5': 'Ơ', '\u00A6': 'Ư',
+};
+
+const VNI_COMBINING = {
+  '\u00F9': '\u0300', '\u00F8': '\u0301', '\u00FB': '\u0309', '\u00F5': '\u0303', '\u00EF': '\u0323',
+  '\u00D9': '\u0300', '\u00D8': '\u0301', '\u00DB': '\u0309', '\u00D5': '\u0303', '\u00CF': '\u0323',
+};
+
+function convertLegacyVietnameseEncoding(str, fontMeta) {
+  if (!str) return str;
+  const meta = (fontMeta || '').toLowerCase();
+  if (/\.vn|tcvn/.test(meta)) {
+    let out = '';
+    for (const ch of str) {
+      out += TCVN3_MAP[ch] || ch;
+    }
+    return out;
+  }
+  if (/vni-/.test(meta)) {
+    let out = str
+      .replace(/a\u00EA/g, 'ê').replace(/A\u00CA/g, 'Ê')
+      .replace(/o\u00E2/g, 'ô').replace(/O\u00C2/g, 'Ô')
+      .replace(/a\u00EE/g, 'ă').replace(/A\u00CE/g, 'Ă')
+      .replace(/o\u00F4/g, 'ơ').replace(/O\u00D4/g, 'Ơ')
+      .replace(/u\u00F6/g, 'ư').replace(/U\u00D6/g, 'Ư')
+      .replace(/\u00F1/g, 'đ').replace(/\u00D1/g, 'Đ');
+    let composed = '';
+    for (const ch of out) {
+      composed += VNI_COMBINING[ch] || ch;
+    }
+    return composed.normalize('NFC');
+  }
+  return str;
+}
+
+function normalizeVietnameseText(raw, fontMeta = '') {
   if (!raw) return '';
-  let text = String(raw).replace(/\u00A0/g, ' ').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  let text = String(raw)
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '');
+  text = convertLegacyVietnameseEncoding(text, fontMeta);
   text = text.normalize('NFC');
   return text;
 }
@@ -1626,14 +1713,13 @@ function normalizeVietnameseText(raw) {
 function hasBrokenUnicode(str) {
   if (!str) return false;
   if (/[\uFFFD\uE000-\uF8FF]/.test(str)) return true;
-  // Detect isolated combining marks that failed to compose cleanly with a Vietnamese base char
   if (/^\s*[\u0300-\u036F]/.test(str)) return true;
   return false;
 }
 
 function mapFontFamily(rawFamily, rawName) {
   const combined = `${rawFamily || ''} ${rawName || ''}`.toLowerCase();
-  if (/times|tinos|serif|georgia|cambria|garamond|palatino|dejavuserif/.test(combined)) {
+  if (/times|tinos|serif|georgia|cambria|garamond|palatino|dejavuserif|caladea|\.vntime/.test(combined)) {
     return 'Times New Roman';
   }
   if (/courier|consolas|mono|menlo|dejavusansmono/.test(combined)) {
@@ -1642,7 +1728,7 @@ function mapFontFamily(rawFamily, rawName) {
   if (/calibri|carlito/.test(combined)) {
     return 'Calibri';
   }
-  if (/arial|helvetica|sans|roboto|noto|tahoma|verdana|inter|dejavusans/.test(combined)) {
+  if (/arial|helvetica|sans|roboto|noto|tahoma|verdana|inter|dejavusans|liberation|\.vnarial/.test(combined)) {
     return 'Arial';
   }
   return 'Times New Roman';
@@ -1650,7 +1736,9 @@ function mapFontFamily(rawFamily, rawName) {
 
 function isStandardWordFont(rawFamily, rawName) {
   const combined = `${rawFamily || ''} ${rawName || ''}`.toLowerCase();
-  return /times|arial|calibri|courier|tahoma|verdana|cambria|georgia/.test(combined);
+  return /times|tinos|arial|helvetica|calibri|carlito|caladea|liberation|courier|tahoma|verdana|cambria|georgia|noto|roboto|dejavu/.test(
+    combined
+  );
 }
 
 function canvasToPngBytes(canvas) {
@@ -1668,15 +1756,15 @@ function canvasToPngBytes(canvas) {
 
 async function cropCanvasRegionToPng(sourceCanvas, xPt, yPt, wPt, hPt, pageW, pageH) {
   const pad = 5;
-  const sxPt = Math.max(0, xPt - pad);
-  const syPt = Math.max(0, yPt - pad);
-  const exPt = Math.min(pageW, xPt + wPt + pad);
-  const eyPt = Math.min(pageH, yPt + hPt + pad);
+  const sxPt = Math.max(0, Math.min(pageW - 2, xPt - pad));
+  const syPt = Math.max(0, Math.min(pageH - 2, yPt - pad));
+  const exPt = Math.max(sxPt + 2, Math.min(pageW, xPt + wPt + pad));
+  const eyPt = Math.max(syPt + 2, Math.min(pageH, yPt + hPt + pad));
 
-  const sx = Math.max(0, Math.floor(sxPt * RENDER_SCALE));
-  const sy = Math.max(0, Math.floor(syPt * RENDER_SCALE));
-  const sw = Math.max(2, Math.ceil((exPt - sxPt) * RENDER_SCALE));
-  const sh = Math.max(2, Math.ceil((eyPt - syPt) * RENDER_SCALE));
+  const sx = Math.max(0, Math.min(sourceCanvas.width - 2, Math.floor(sxPt * RENDER_SCALE)));
+  const sy = Math.max(0, Math.min(sourceCanvas.height - 2, Math.floor(syPt * RENDER_SCALE)));
+  const sw = Math.max(2, Math.min(sourceCanvas.width - sx, Math.ceil((exPt - sxPt) * RENDER_SCALE)));
+  const sh = Math.max(2, Math.min(sourceCanvas.height - sy, Math.ceil((eyPt - syPt) * RENDER_SCALE)));
 
   const out = document.createElement('canvas');
   out.width = sw;
@@ -1694,53 +1782,67 @@ async function cropCanvasRegionToPng(sourceCanvas, xPt, yPt, wPt, hPt, pageW, pa
   };
 }
 
-async function extractPdfImageObject(page, objId, fallbackCanvas, bbox, pageW, pageH) {
-  try {
-    let imgData = null;
-    if (page.objs && page.objs.has(objId)) {
-      imgData = page.objs.get(objId);
-    } else if (page.commonObjs && page.commonObjs.has(objId)) {
-      imgData = page.commonObjs.get(objId);
-    }
-
-    if (imgData && imgData.bitmap) {
-      const c = document.createElement('canvas');
-      c.width = imgData.bitmap.width || imgData.width;
-      c.height = imgData.bitmap.height || imgData.height;
+async function imageObjToPngBytes(imgData) {
+  if (!imgData) return null;
+  if (imgData.bitmap) {
+    const c = document.createElement('canvas');
+    c.width = imgData.bitmap.width || imgData.width;
+    c.height = imgData.bitmap.height || imgData.height;
+    if (c.width > 0 && c.height > 0) {
       c.getContext('2d').drawImage(imgData.bitmap, 0, 0);
       return await canvasToPngBytes(c);
     }
+  }
 
-    if (imgData && imgData.data && imgData.width && imgData.height) {
-      const c = document.createElement('canvas');
-      c.width = imgData.width;
-      c.height = imgData.height;
-      const ctx = c.getContext('2d');
-      const rgba = ctx.createImageData(imgData.width, imgData.height);
-      const src = imgData.data;
-      const totalPixels = imgData.width * imgData.height;
+  if (imgData.data && imgData.width > 0 && imgData.height > 0) {
+    const c = document.createElement('canvas');
+    c.width = imgData.width;
+    c.height = imgData.height;
+    const ctx = c.getContext('2d');
+    const rgba = ctx.createImageData(imgData.width, imgData.height);
+    const src = imgData.data;
+    const totalPixels = imgData.width * imgData.height;
 
-      if (src.length === totalPixels * 4) {
-        rgba.data.set(src);
-      } else if (src.length === totalPixels * 3) {
-        for (let i = 0, j = 0; i < src.length; i += 3, j += 4) {
-          rgba.data[j] = src[i];
-          rgba.data[j + 1] = src[i + 1];
-          rgba.data[j + 2] = src[i + 2];
-          rgba.data[j + 3] = 255;
-        }
-      } else if (src.length === totalPixels) {
-        for (let i = 0, j = 0; i < src.length; i += 1, j += 4) {
-          rgba.data[j] = src[i];
-          rgba.data[j + 1] = src[i];
-          rgba.data[j + 2] = src[i];
-          rgba.data[j + 3] = 255;
-        }
-      } else {
-        throw new Error('Unsupported image channel stride');
+    if (src.length === totalPixels * 4) {
+      rgba.data.set(src);
+    } else if (src.length === totalPixels * 3) {
+      for (let i = 0, j = 0; i < src.length; i += 3, j += 4) {
+        rgba.data[j] = src[i];
+        rgba.data[j + 1] = src[i + 1];
+        rgba.data[j + 2] = src[i + 2];
+        rgba.data[j + 3] = 255;
       }
-      ctx.putImageData(rgba, 0, 0);
-      return await canvasToPngBytes(c);
+    } else if (src.length === totalPixels) {
+      for (let i = 0, j = 0; i < src.length; i += 1, j += 4) {
+        rgba.data[j] = src[i];
+        rgba.data[j + 1] = src[i];
+        rgba.data[j + 2] = src[i];
+        rgba.data[j + 3] = 255;
+      }
+    } else {
+      return null;
+    }
+    ctx.putImageData(rgba, 0, 0);
+    return await canvasToPngBytes(c);
+  }
+  return null;
+}
+
+async function extractPdfImageObject(page, imgInfo, fallbackCanvas, pageW, pageH) {
+  try {
+    if (imgInfo.inlineObj) {
+      const png = await imageObjToPngBytes(imgInfo.inlineObj);
+      if (png) return png;
+    }
+    if (imgInfo.objId) {
+      let imgData = null;
+      if (page.objs && page.objs.has(imgInfo.objId)) {
+        imgData = page.objs.get(imgInfo.objId);
+      } else if (page.commonObjs && page.commonObjs.has(imgInfo.objId)) {
+        imgData = page.commonObjs.get(imgInfo.objId);
+      }
+      const png = await imageObjToPngBytes(imgData);
+      if (png) return png;
     }
   } catch {
     // Fallback below crops cleanly from the 2x rendered page canvas
@@ -1748,10 +1850,10 @@ async function extractPdfImageObject(page, objId, fallbackCanvas, bbox, pageW, p
 
   const cropped = await cropCanvasRegionToPng(
     fallbackCanvas,
-    bbox.x,
-    bbox.y,
-    bbox.w,
-    bbox.h,
+    imgInfo.x,
+    imgInfo.y,
+    imgInfo.w,
+    imgInfo.h,
     pageW,
     pageH
   );
@@ -1778,56 +1880,125 @@ function pageHasVisibleInk(canvas) {
   return false;
 }
 
-function clusterVectorPrimitives(primitives, pageW, pageH) {
+// O(N) spatial-grid clustering with iterative path-compressed Union-Find (crash-proof on dense vector PDFs)
+function clusterVectorPrimitives(primitives, pageW, pageH, textItems) {
   if (!primitives.length) return [];
-  const boxes = primitives.map((p) => ({
+  const list =
+    primitives.length > MAX_VECTOR_PRIMITIVES
+      ? primitives.slice(0, MAX_VECTOR_PRIMITIVES)
+      : primitives;
+
+  const boxes = list.map((p) => ({
     x1: Math.min(p.x1, p.x2),
     y1: Math.min(p.y1, p.y2),
     x2: Math.max(p.x1, p.x2),
     y2: Math.max(p.y1, p.y2),
     isCurve: p.isCurve,
     color: p.color,
-    count: 1,
   }));
 
-  const gap = 28;
-  const parent = boxes.map((_, i) => i);
-  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const cellSize = 30;
+  const n = boxes.length;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i += 1) parent[i] = i;
+
+  const find = (x) => {
+    let root = x;
+    while (parent[root] !== root) root = parent[root];
+    let curr = x;
+    while (curr !== root) {
+      const nxt = parent[curr];
+      parent[curr] = root;
+      curr = nxt;
+    }
+    return root;
+  };
+
   const union = (a, b) => {
     const ra = find(a);
     const rb = find(b);
     if (ra !== rb) parent[rb] = ra;
   };
 
-  for (let i = 0; i < boxes.length; i += 1) {
-    for (let j = i + 1; j < boxes.length; j += 1) {
-      const a = boxes[i];
-      const b = boxes[j];
+  const grid = new Map();
+  for (let i = 0; i < n; i += 1) {
+    const b = boxes[i];
+    const cx1 = Math.floor((b.x1 - 14) / cellSize);
+    const cy1 = Math.floor((b.y1 - 14) / cellSize);
+    const cx2 = Math.floor((b.x2 + 14) / cellSize);
+    const cy2 = Math.floor((b.y2 + 14) / cellSize);
+    // Guard against huge lines spanning dozens of cells
+    if ((cx2 - cx1 + 1) * (cy2 - cy1 + 1) > 64) continue;
+    for (let gx = cx1; gx <= cx2; gx += 1) {
+      for (let gy = cy1; gy <= cy2; gy += 1) {
+        const key = `${gx},${gy}`;
+        let cell = grid.get(key);
+        if (!cell) {
+          cell = [];
+          grid.set(key, cell);
+        }
+        cell.push(i);
+      }
+    }
+  }
+
+  const gap = 26;
+  for (const cell of grid.values()) {
+    if (cell.length < 2) continue;
+    // Cap per-cell pairwise checks for extreme glyph-outline clusters
+    const limit = Math.min(cell.length, 40);
+    const first = cell[0];
+    for (let k = 1; k < limit; k += 1) {
+      const a = boxes[first];
+      const b = boxes[cell[k]];
       if (
         a.x1 - gap <= b.x2 &&
         a.x2 + gap >= b.x1 &&
         a.y1 - gap <= b.y2 &&
         a.y2 + gap >= b.y1
       ) {
-        union(i, j);
+        union(first, cell[k]);
+      }
+    }
+    for (let p = 0; p < limit; p += 1) {
+      for (let q = p + 1; q < limit; q += 1) {
+        const a = boxes[cell[p]];
+        const b = boxes[cell[q]];
+        if (
+          a.x1 - gap <= b.x2 &&
+          a.x2 + gap >= b.x1 &&
+          a.y1 - gap <= b.y2 &&
+          a.y2 + gap >= b.y1
+        ) {
+          union(cell[p], cell[q]);
+        }
       }
     }
   }
 
   const groups = new Map();
-  for (let i = 0; i < boxes.length; i += 1) {
+  for (let i = 0; i < n; i += 1) {
     const root = find(i);
+    const b = boxes[i];
     if (!groups.has(root)) {
-      groups.set(root, { ...boxes[i], curveCount: boxes[i].isCurve ? 1 : 0, colors: new Set([boxes[i].color]) });
+      groups.set(root, {
+        x1: b.x1,
+        y1: b.y1,
+        x2: b.x2,
+        y2: b.y2,
+        count: 1,
+        curveCount: b.isCurve ? 1 : 0,
+        colors: new Set([b.color]),
+      });
     } else {
       const g = groups.get(root);
-      g.x1 = Math.min(g.x1, boxes[i].x1);
-      g.y1 = Math.min(g.y1, boxes[i].y1);
-      g.x2 = Math.max(g.x2, boxes[i].x2);
-      g.y2 = Math.max(g.y2, boxes[i].y2);
+      if (b.x1 < g.x1) g.x1 = b.x1;
+      if (b.y1 < g.y1) g.y1 = b.y1;
+      if (b.x2 > g.x2) g.x2 = b.x2;
+      if (b.y2 > g.y2) g.y2 = b.y2;
       g.count += 1;
-      if (boxes[i].isCurve) g.curveCount += 1;
-      if (boxes[i].color) g.colors.add(boxes[i].color);
+      if (b.isCurve) g.curveCount += 1;
+      if (b.color) g.colors.add(b.color);
     }
   }
 
@@ -1844,14 +2015,26 @@ function clusterVectorPrimitives(primitives, pageW, pageH) {
         const r = parseInt(c.slice(1, 3), 16);
         const gr = parseInt(c.slice(3, 5), 16);
         const b = parseInt(c.slice(5, 7), 16);
-        return r > 150 && gr < 90 && b < 90;
+        return r > 145 && gr < 95 && b < 95;
       });
       const hasBlue = Array.from(g.colors).some((c) => {
         if (!c || c.length !== 7) return false;
         const r = parseInt(c.slice(1, 3), 16);
         const b = parseInt(c.slice(5, 7), 16);
-        return b > 110 && b > r + 30;
+        return b > 105 && b > r + 25;
       });
+
+      // Avoid cropping decorative watermarks/underlays directly behind dense body text unless red/blue stamp/signature
+      let overlappingText = 0;
+      for (const ti of textItems) {
+        const cx = ti.x + ti.w / 2;
+        const cy = ti.y + ti.h / 2;
+        if (cx >= g.x1 && cx <= g.x2 && cy >= g.y1 && cy <= g.y2) {
+          overlappingText += 1;
+        }
+      }
+      if (overlappingText >= 6 && !hasRed && !hasBlue) continue;
+
       regions.push({
         x: g.x1,
         y: g.y1,
@@ -1869,10 +2052,10 @@ function clusterVectorPrimitives(primitives, pageW, pageH) {
 function sampleDominantTextColor(canvas, item) {
   if (!item.w || !item.h || item.w < 2 || item.h < 2) return null;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const sx = Math.max(0, Math.floor(item.x * RENDER_SCALE));
-  const sy = Math.max(0, Math.floor(item.y * RENDER_SCALE));
-  const sw = Math.min(canvas.width - sx, Math.max(2, Math.ceil(item.w * RENDER_SCALE)));
-  const sh = Math.min(canvas.height - sy, Math.max(2, Math.ceil(item.h * RENDER_SCALE)));
+  const sx = Math.max(0, Math.min(canvas.width - 2, Math.floor(item.x * RENDER_SCALE)));
+  const sy = Math.max(0, Math.min(canvas.height - 2, Math.floor(item.y * RENDER_SCALE)));
+  const sw = Math.max(2, Math.min(canvas.width - sx, Math.ceil(item.w * RENDER_SCALE)));
+  const sh = Math.max(2, Math.min(canvas.height - sy, Math.ceil(item.h * RENDER_SCALE)));
   if (sw <= 0 || sh <= 0) return null;
 
   const data = ctx.getImageData(sx, sy, sw, sh).data;
@@ -1897,18 +2080,209 @@ function sampleDominantTextColor(canvas, item) {
   }
   if (!bestKey || bestCount < 3) return null;
   const [r, g, b] = bestKey.split(',').map(Number);
-  if (r < 40 && g < 40 && b < 40) return '#000000';
+  if (r < 42 && g < 42 && b < 42) return '#000000';
   return rgbToHex(r, g, b);
 }
 
+// Deduplicate double-drawn faux-bold runs emitted by older PDF generators
+function deduplicateFauxBoldItems(items) {
+  if (items.length < 2) return items;
+  const kept = [];
+  const skip = new Uint8Array(items.length);
+
+  for (let i = 0; i < items.length; i += 1) {
+    if (skip[i]) continue;
+    const a = items[i];
+    const aText = a.text.trim();
+    if (!aText) continue;
+
+    for (let j = i + 1; j < Math.min(items.length, i + 15); j += 1) {
+      if (skip[j]) continue;
+      const b = items[j];
+      if (b.text.trim() !== aText) continue;
+      const dx = Math.abs(b.x - a.x);
+      const dy = Math.abs(b.baselineY - a.baselineY);
+      if (dx <= Math.max(2.0, a.fontSize * 0.18) && dy <= 1.8) {
+        a.bold = true;
+        a.w = Math.max(a.w, b.w);
+        skip[j] = 1;
+      }
+    }
+    kept.push(a);
+  }
+  return kept;
+}
+
+// Parse PDF.js constructPath sub-commands supporting both legacy [subOps, coords] and v4 packed buffers
+function decodeConstructPath(args, state, heightPt, pushPointSeg, rectsInPath) {
+  if (!args || args.length === 0) return;
+
+  const isLegacyPair =
+    args.length >= 2 &&
+    Array.isArray(args[0]) &&
+    (Array.isArray(args[1]) || ArrayBuffer.isView(args[1]));
+
+  const runSubOps = (subOps, coords) => {
+    let ci = 0;
+    let curX = 0;
+    let curY = 0;
+    let startX = 0;
+    let startY = 0;
+
+    for (let si = 0; si < subOps.length; si += 1) {
+      const subOp = subOps[si];
+      if (subOp === OPS.moveTo) {
+        curX = coords[ci++];
+        curY = coords[ci++];
+        startX = curX;
+        startY = curY;
+      } else if (subOp === OPS.lineTo) {
+        const nx = coords[ci++];
+        const ny = coords[ci++];
+        pushPointSeg(curX, curY, nx, ny, false);
+        curX = nx;
+        curY = ny;
+      } else if (subOp === OPS.curveTo) {
+        const cx1 = coords[ci++];
+        const cy1 = coords[ci++];
+        const cx2 = coords[ci++];
+        const cy2 = coords[ci++];
+        const nx = coords[ci++];
+        const ny = coords[ci++];
+        pushPointSeg(curX, curY, cx1, cy1, true);
+        pushPointSeg(cx1, cy1, cx2, cy2, true);
+        pushPointSeg(cx2, cy2, nx, ny, true);
+        curX = nx;
+        curY = ny;
+      } else if (subOp === OPS.curveTo2 || subOp === OPS.curveTo3) {
+        const cx = coords[ci++];
+        const cy = coords[ci++];
+        const nx = coords[ci++];
+        const ny = coords[ci++];
+        pushPointSeg(curX, curY, cx, cy, true);
+        pushPointSeg(cx, cy, nx, ny, true);
+        curX = nx;
+        curY = ny;
+      } else if (subOp === OPS.closePath) {
+        if (Math.hypot(curX - startX, curY - startY) > 0.5) {
+          pushPointSeg(curX, curY, startX, startY, false);
+        }
+        curX = startX;
+        curY = startY;
+      } else if (subOp === OPS.rectangle) {
+        const rx = coords[ci++];
+        const ry = coords[ci++];
+        const rw = coords[ci++];
+        const rh = coords[ci++];
+        const p1 = applyMatrix(state.ctm, rx, ry);
+        const p2 = applyMatrix(state.ctm, rx + rw, ry + rh);
+        const minX = Math.min(p1[0], p2[0]);
+        const maxX = Math.max(p1[0], p2[0]);
+        const minY = Math.min(heightPt - p1[1], heightPt - p2[1]);
+        const maxY = Math.max(heightPt - p1[1], heightPt - p2[1]);
+        rectsInPath.push({
+          x: minX,
+          y: minY,
+          w: maxX - minX,
+          h: maxY - minY,
+        });
+      }
+    }
+    return { curX, curY, startX, startY };
+  };
+
+  if (isLegacyPair) {
+    return runSubOps(args[0], args[1]);
+  }
+
+  // Packed v4 Float32Array interleaved format: [drawOp, [Float32Array], minMax]
+  const dataBuf = Array.isArray(args[1]) ? args[1][0] : args[1];
+  if (!dataBuf || typeof dataBuf.length !== 'number') {
+    return { curX: 0, curY: 0, startX: 0, startY: 0 };
+  }
+  let idx = 0;
+  let curX = 0;
+  let curY = 0;
+  let startX = 0;
+  let startY = 0;
+  while (idx < dataBuf.length) {
+    const op = dataBuf[idx++];
+    if (op === OPS.moveTo) {
+      curX = dataBuf[idx++];
+      curY = dataBuf[idx++];
+      startX = curX;
+      startY = curY;
+    } else if (op === OPS.lineTo) {
+      const nx = dataBuf[idx++];
+      const ny = dataBuf[idx++];
+      pushPointSeg(curX, curY, nx, ny, false);
+      curX = nx;
+      curY = ny;
+    } else if (op === OPS.curveTo) {
+      const cx1 = dataBuf[idx++];
+      const cy1 = dataBuf[idx++];
+      const cx2 = dataBuf[idx++];
+      const cy2 = dataBuf[idx++];
+      const nx = dataBuf[idx++];
+      const ny = dataBuf[idx++];
+      pushPointSeg(curX, curY, cx1, cy1, true);
+      pushPointSeg(cx1, cy1, cx2, cy2, true);
+      pushPointSeg(cx2, cy2, nx, ny, true);
+      curX = nx;
+      curY = ny;
+    } else if (op === OPS.curveTo2 || op === OPS.curveTo3) {
+      const cx = dataBuf[idx++];
+      const cy = dataBuf[idx++];
+      const nx = dataBuf[idx++];
+      const ny = dataBuf[idx++];
+      pushPointSeg(curX, curY, cx, cy, true);
+      pushPointSeg(cx, cy, nx, ny, true);
+      curX = nx;
+      curY = ny;
+    } else if (op === OPS.closePath) {
+      if (Math.hypot(curX - startX, curY - startY) > 0.5) {
+        pushPointSeg(curX, curY, startX, startY, false);
+      }
+      curX = startX;
+      curY = startY;
+    } else if (op === OPS.rectangle) {
+      const rx = dataBuf[idx++];
+      const ry = dataBuf[idx++];
+      const rw = dataBuf[idx++];
+      const rh = dataBuf[idx++];
+      const p1 = applyMatrix(state.ctm, rx, ry);
+      const p2 = applyMatrix(state.ctm, rx + rw, ry + rh);
+      rectsInPath.push({
+        x: Math.min(p1[0], p2[0]),
+        y: Math.min(heightPt - p1[1], heightPt - p2[1]),
+        w: Math.abs(p2[0] - p1[0]),
+        h: Math.abs(p2[1] - p1[1]),
+      });
+    } else {
+      break;
+    }
+  }
+  return { curX, curY, startX, startY };
+}
+
 export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
-  const loadingTask = pdfjsLib.getDocument({
-    data: arrayBuffer,
-    cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/',
-    cMapPacked: true,
-    standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/standard_fonts/',
-  });
-  const pdfDoc = await loadingTask.promise;
+  let pdfDoc;
+  try {
+    const safeBytes = new Uint8Array(arrayBuffer.slice(0));
+    const loadingTask = pdfjsLib.getDocument({
+      data: safeBytes,
+      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/standard_fonts/',
+    });
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    if (err?.name === 'PasswordException') {
+      throw new Error('Tệp PDF được đặt mật khẩu bảo vệ. Vui lòng mở khóa trước khi chuyển đổi.');
+    }
+    throw new Error(`Không thể đọc cấu trúc tệp PDF (${err?.message || 'lỗi định dạng'}).`);
+  }
+
   const totalPages = pdfDoc.numPages;
   const pages = [];
 
@@ -1925,11 +2299,10 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
     const heightPt = viewport.height;
     const orientation = widthPt > heightPt ? 'landscape' : 'portrait';
 
-    // Render 2x canvas for preview, image cropping, and potential OCR
     const renderViewport = page.getViewport({ scale: RENDER_SCALE });
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(renderViewport.width);
-    canvas.height = Math.round(renderViewport.height);
+    canvas.width = Math.max(2, Math.round(renderViewport.width));
+    canvas.height = Math.max(2, Math.round(renderViewport.height));
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1938,26 +2311,12 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
     const textContent = await page.getTextContent({ includeMarkedContent: false });
     const styles = textContent.styles || {};
 
-    const textItems = [];
+    let textItems = [];
     const substitutedFonts = new Set();
     let extractableCharCount = 0;
 
     for (const rawItem of textContent.items) {
       if (!rawItem.str && rawItem.str !== '') continue;
-      const text = normalizeVietnameseText(rawItem.str);
-      if (!text.trim()) {
-        if (rawItem.hasEOL && textItems.length > 0) {
-          textItems[textItems.length - 1].hasEOL = true;
-        }
-        continue;
-      }
-
-      extractableCharCount += text.trim().length;
-      const t = rawItem.transform; // [a, b, c, d, tx, ty]
-      const fontSize = Math.max(5, Math.hypot(t[2], t[3]) || Math.hypot(t[0], t[1]) || 11);
-      const rotationDeg = Math.atan2(t[1], t[0]) * (180 / Math.PI);
-      const shear = t[3] !== 0 ? t[2] / t[3] : 0;
-
       const fontStyle = styles[rawItem.fontName] || {};
       let resolvedName = rawItem.fontName || '';
       try {
@@ -1970,7 +2329,22 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       }
 
       const combinedFontMeta = `${fontStyle.fontFamily || ''} ${resolvedName}`;
-      const bold = /bold|bd|heavy|black|semibold|-b\b/i.test(combinedFontMeta);
+      const text = normalizeVietnameseText(rawItem.str, combinedFontMeta);
+      if (!text.trim()) {
+        if (rawItem.hasEOL && textItems.length > 0) {
+          textItems[textItems.length - 1].hasEOL = true;
+        }
+        continue;
+      }
+
+      extractableCharCount += text.trim().length;
+      const t = rawItem.transform;
+      const rawFontSize = Math.max(5, Math.hypot(t[2], t[3]) || Math.hypot(t[0], t[1]) || 11);
+      const fontSize = Math.round(rawFontSize * 2) / 2;
+      const rotationDeg = Math.atan2(t[1], t[0]) * (180 / Math.PI);
+      const shear = t[3] !== 0 ? t[2] / t[3] : 0;
+
+      const bold = /bold|bd|heavy|black|semibold|demi|-b\b/i.test(combinedFontMeta);
       const italic =
         /italic|oblique|it\b|-i\b/i.test(combinedFontMeta) || Math.abs(shear) > 0.12;
       const wordFont = mapFontFamily(fontStyle.fontFamily, resolvedName);
@@ -1991,7 +2365,7 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
         baselineY,
         w,
         h,
-        fontSize: Number(fontSize.toFixed(2)),
+        fontSize,
         fontFamily: wordFont,
         originalFont: resolvedName,
         bold,
@@ -2007,336 +2381,267 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       });
     }
 
-    // Parse operator list for vector rules, tables, graphics, colors, and raster images
-    const opList = await page.getOperatorList();
-    const fnArray = opList.fnArray || [];
-    const argsArray = opList.argsArray || [];
-
-    const stateStack = [];
-    let state = {
-      ctm: [1, 0, 0, 1, 0, 0],
-      strokeColor: '#000000',
-      fillColor: '#000000',
-      lineWidth: 1,
-    };
-
-    let textMatrix = [1, 0, 0, 1, 0, 0];
-    let textLineMatrix = [1, 0, 0, 1, 0, 0];
-    let textLeading = 0;
-    const textFillSpots = [];
+    textItems = deduplicateFauxBoldItems(textItems);
 
     const hSegments = [];
     const vSegments = [];
     const filledRects = [];
     const nonGridVectors = [];
     const rawImages = [];
+    const textFillSpots = [];
 
-    for (let i = 0; i < fnArray.length; i += 1) {
-      const fn = fnArray[i];
-      const args = argsArray[i];
+    try {
+      const opList = await page.getOperatorList();
+      const fnArray = opList.fnArray || [];
+      const argsArray = opList.argsArray || [];
 
-      if (fn === OPS.save) {
-        stateStack.push({
-          ctm: [...state.ctm],
-          strokeColor: state.strokeColor,
-          fillColor: state.fillColor,
-          lineWidth: state.lineWidth,
-        });
-      } else if (fn === OPS.restore) {
-        if (stateStack.length > 0) state = stateStack.pop();
-      } else if (fn === OPS.paintFormXObjectBegin) {
-        stateStack.push({
-          ctm: [...state.ctm],
-          strokeColor: state.strokeColor,
-          fillColor: state.fillColor,
-          lineWidth: state.lineWidth,
-        });
-        if (args && args[0] && args[0].length === 6) {
-          state.ctm = mulMatrices(state.ctm, args[0]);
-        }
-      } else if (fn === OPS.paintFormXObjectEnd) {
-        if (stateStack.length > 0) state = stateStack.pop();
-      } else if (fn === OPS.transform && args) {
-        state.ctm = mulMatrices(state.ctm, args);
-      } else if (fn === OPS.setLineWidth && args) {
-        state.lineWidth = args[0] || 1;
-      } else if (fn === OPS.setStrokeRGBColor) {
-        const c = parseColorArgs(args, 'rgb');
-        if (c) state.strokeColor = c;
-      } else if (fn === OPS.setFillRGBColor) {
-        const c = parseColorArgs(args, 'rgb');
-        if (c) state.fillColor = c;
-      } else if (fn === OPS.setStrokeGray) {
-        const c = parseColorArgs(args, 'gray');
-        if (c) state.strokeColor = c;
-      } else if (fn === OPS.setFillGray) {
-        const c = parseColorArgs(args, 'gray');
-        if (c) state.fillColor = c;
-      } else if (fn === OPS.setStrokeCMYKColor) {
-        const c = parseColorArgs(args, 'cmyk');
-        if (c) state.strokeColor = c;
-      } else if (fn === OPS.setFillCMYKColor) {
-        const c = parseColorArgs(args, 'cmyk');
-        if (c) state.fillColor = c;
-      } else if (fn === OPS.beginText) {
-        textMatrix = [1, 0, 0, 1, 0, 0];
-        textLineMatrix = [1, 0, 0, 1, 0, 0];
-      } else if (fn === OPS.setTextMatrix && args) {
-        textMatrix = [...args];
-        textLineMatrix = [...args];
-      } else if (fn === OPS.moveText && args) {
-        textLineMatrix = mulMatrices(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
-        textMatrix = [...textLineMatrix];
-      } else if (fn === OPS.setLeading && args) {
-        textLeading = args[0] || 0;
-      } else if (fn === OPS.nextLine) {
-        textLineMatrix = mulMatrices(textLineMatrix, [1, 0, 0, 1, 0, -textLeading]);
-        textMatrix = [...textLineMatrix];
-      } else if (
-        fn === OPS.showText ||
-        fn === OPS.showSpacedText ||
-        fn === OPS.nextLineShowText
-      ) {
-        const fullM = mulMatrices(state.ctm, textMatrix);
-        textFillSpots.push({
-          x: fullM[4],
-          baselineY: heightPt - fullM[5],
-          color: state.fillColor,
-        });
-      } else if (fn === OPS.constructPath && args) {
-        const subOps = args[0] || [];
-        const coords = args[1] || [];
-        let nextDrawFn = null;
-        for (let k = i + 1; k < Math.min(fnArray.length, i + 5); k += 1) {
-          const cand = fnArray[k];
-          if (STROKE_OPS.has(cand) || FILL_OPS.has(cand) || cand === OPS.endPath) {
-            nextDrawFn = cand;
-            break;
-          }
-          if (
-            cand === OPS.constructPath ||
-            cand === OPS.save ||
-            cand === OPS.restore ||
-            cand === OPS.beginText
-          ) {
-            break;
-          }
-        }
-        const isStroked = STROKE_OPS.has(nextDrawFn);
-        const isFilled = FILL_OPS.has(nextDrawFn);
-        const shouldClose = CLOSE_BEFORE_DRAW_OPS.has(nextDrawFn);
+      const stateStack = [];
+      let state = {
+        ctm: [1, 0, 0, 1, 0, 0],
+        strokeColor: '#000000',
+        fillColor: '#000000',
+        lineWidth: 1,
+      };
 
-        if (!isStroked && !isFilled) continue;
+      let textMatrix = [1, 0, 0, 1, 0, 0];
+      let textLineMatrix = [1, 0, 0, 1, 0, 0];
+      let textLeading = 0;
 
-        let ci = 0;
-        let curX = 0;
-        let curY = 0;
-        let startX = 0;
-        let startY = 0;
-        const segmentsInPath = [];
-        const rectsInPath = [];
+      for (let i = 0; i < fnArray.length; i += 1) {
+        const fn = fnArray[i];
+        const args = argsArray[i];
 
-        const pushPointSeg = (px1, py1, px2, py2, isCurve = false) => {
-          const [ax1, ay1Raw] = applyMatrix(state.ctm, px1, py1);
-          const [ax2, ay2Raw] = applyMatrix(state.ctm, px2, py2);
-          segmentsInPath.push({
-            x1: ax1,
-            y1: heightPt - ay1Raw,
-            x2: ax2,
-            y2: heightPt - ay2Raw,
-            isCurve,
+        if (fn === OPS.save) {
+          stateStack.push({
+            ctm: [...state.ctm],
+            strokeColor: state.strokeColor,
+            fillColor: state.fillColor,
+            lineWidth: state.lineWidth,
           });
-        };
-
-        for (const subOp of subOps) {
-          if (subOp === OPS.moveTo) {
-            curX = coords[ci++];
-            curY = coords[ci++];
-            startX = curX;
-            startY = curY;
-          } else if (subOp === OPS.lineTo) {
-            const nx = coords[ci++];
-            const ny = coords[ci++];
-            pushPointSeg(curX, curY, nx, ny, false);
-            curX = nx;
-            curY = ny;
-          } else if (subOp === OPS.curveTo) {
-            const cx1 = coords[ci++];
-            const cy1 = coords[ci++];
-            const cx2 = coords[ci++];
-            const cy2 = coords[ci++];
-            const nx = coords[ci++];
-            const ny = coords[ci++];
-            pushPointSeg(curX, curY, cx1, cy1, true);
-            pushPointSeg(cx1, cy1, cx2, cy2, true);
-            pushPointSeg(cx2, cy2, nx, ny, true);
-            curX = nx;
-            curY = ny;
-          } else if (subOp === OPS.curveTo2 || subOp === OPS.curveTo3) {
-            const cx = coords[ci++];
-            const cy = coords[ci++];
-            const nx = coords[ci++];
-            const ny = coords[ci++];
-            pushPointSeg(curX, curY, cx, cy, true);
-            pushPointSeg(cx, cy, nx, ny, true);
-            curX = nx;
-            curY = ny;
-          } else if (subOp === OPS.closePath) {
-            if (Math.hypot(curX - startX, curY - startY) > 0.5) {
-              pushPointSeg(curX, curY, startX, startY, false);
-            }
-            curX = startX;
-            curY = startY;
-          } else if (subOp === OPS.rectangle) {
-            const rx = coords[ci++];
-            const ry = coords[ci++];
-            const rw = coords[ci++];
-            const rh = coords[ci++];
-            const p1 = applyMatrix(state.ctm, rx, ry);
-            const p2 = applyMatrix(state.ctm, rx + rw, ry + rh);
-            const minX = Math.min(p1[0], p2[0]);
-            const maxX = Math.max(p1[0], p2[0]);
-            const minY = Math.min(heightPt - p1[1], heightPt - p2[1]);
-            const maxY = Math.max(heightPt - p1[1], heightPt - p2[1]);
-            rectsInPath.push({
-              x: minX,
-              y: minY,
-              w: maxX - minX,
-              h: maxY - minY,
-            });
+        } else if (fn === OPS.restore) {
+          if (stateStack.length > 0) state = stateStack.pop();
+        } else if (fn === OPS.paintFormXObjectBegin) {
+          stateStack.push({
+            ctm: [...state.ctm],
+            strokeColor: state.strokeColor,
+            fillColor: state.fillColor,
+            lineWidth: state.lineWidth,
+          });
+          if (args && args[0] && args[0].length === 6) {
+            state.ctm = mulMatrices(state.ctm, args[0]);
           }
-        }
-
-        if (shouldClose && Math.hypot(curX - startX, curY - startY) > 0.5) {
-          pushPointSeg(curX, curY, startX, startY, false);
-        }
-
-        const scaleFactor = Math.max(0.5, Math.hypot(state.ctm[0], state.ctm[1]));
-        const strokeWidth = Math.max(0.5, state.lineWidth * scaleFactor);
-
-        for (const r of rectsInPath) {
-          if (isFilled && r.h <= 3.5 && r.w >= 8) {
-            hSegments.push({
-              x1: r.x,
-              x2: r.x + r.w,
-              y: r.y + r.h / 2,
-              thickness: Math.max(0.75, r.h),
-              color: state.fillColor,
-            });
-          } else if (isFilled && r.w <= 3.5 && r.h >= 8) {
-            vSegments.push({
-              x: r.x + r.w / 2,
-              y1: r.y,
-              y2: r.y + r.h,
-              thickness: Math.max(0.75, r.w),
-              color: state.fillColor,
-            });
+        } else if (fn === OPS.paintFormXObjectEnd) {
+          if (stateStack.length > 0) state = stateStack.pop();
+        } else if (fn === OPS.transform && args) {
+          state.ctm = mulMatrices(state.ctm, args);
+        } else if (fn === OPS.setLineWidth && args) {
+          state.lineWidth = args[0] || 1;
+        } else if (fn === OPS.setStrokeRGBColor) {
+          const c = parseColorArgs(args, 'rgb');
+          if (c) state.strokeColor = c;
+        } else if (fn === OPS.setFillRGBColor) {
+          const c = parseColorArgs(args, 'rgb');
+          if (c) state.fillColor = c;
+        } else if (fn === OPS.setStrokeGray) {
+          const c = parseColorArgs(args, 'gray');
+          if (c) state.strokeColor = c;
+        } else if (fn === OPS.setFillGray) {
+          const c = parseColorArgs(args, 'gray');
+          if (c) state.fillColor = c;
+        } else if (fn === OPS.setStrokeCMYKColor) {
+          const c = parseColorArgs(args, 'cmyk');
+          if (c) state.strokeColor = c;
+        } else if (fn === OPS.setFillCMYKColor) {
+          const c = parseColorArgs(args, 'cmyk');
+          if (c) state.fillColor = c;
+        } else if (fn === OPS.beginText) {
+          textMatrix = [1, 0, 0, 1, 0, 0];
+          textLineMatrix = [1, 0, 0, 1, 0, 0];
+        } else if (fn === OPS.setTextMatrix && args) {
+          textMatrix = [...args];
+          textLineMatrix = [...args];
+        } else if (fn === OPS.moveText && args) {
+          textLineMatrix = mulMatrices(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+          textMatrix = [...textLineMatrix];
+        } else if (fn === OPS.setLeading && args) {
+          textLeading = args[0] || 0;
+        } else if (fn === OPS.nextLine) {
+          textLineMatrix = mulMatrices(textLineMatrix, [1, 0, 0, 1, 0, -textLeading]);
+          textMatrix = [...textLineMatrix];
+        } else if (
+          fn === OPS.showText ||
+          fn === OPS.showSpacedText ||
+          fn === OPS.nextLineShowText
+        ) {
+          const fullM = mulMatrices(state.ctm, textMatrix);
+          textFillSpots.push({
+            x: fullM[4],
+            baselineY: heightPt - fullM[5],
+            color: state.fillColor,
+          });
+        } else if (fn === OPS.constructPath && args) {
+          let nextDrawFn = null;
+          if (typeof args[0] === 'number') {
+            nextDrawFn = args[0];
           } else {
-            if (isFilled && r.w >= 8 && r.h >= 6 && state.fillColor !== '#FFFFFF') {
-              filledRects.push({
-                x: r.x,
-                y: r.y,
-                w: r.w,
-                h: r.h,
+            for (let k = i + 1; k < Math.min(fnArray.length, i + 5); k += 1) {
+              const cand = fnArray[k];
+              if (STROKE_OPS.has(cand) || FILL_OPS.has(cand) || cand === OPS.endPath) {
+                nextDrawFn = cand;
+                break;
+              }
+              if (
+                cand === OPS.constructPath ||
+                cand === OPS.save ||
+                cand === OPS.restore ||
+                cand === OPS.beginText
+              ) {
+                break;
+              }
+            }
+          }
+
+          const isStroked = STROKE_OPS.has(nextDrawFn);
+          const isFilled = FILL_OPS.has(nextDrawFn);
+          const shouldClose = CLOSE_BEFORE_DRAW_OPS.has(nextDrawFn);
+          if (!isStroked && !isFilled) continue;
+
+          const segmentsInPath = [];
+          const rectsInPath = [];
+          const pushPointSeg = (px1, py1, px2, py2, isCurve = false) => {
+            const [ax1, ay1Raw] = applyMatrix(state.ctm, px1, py1);
+            const [ax2, ay2Raw] = applyMatrix(state.ctm, px2, py2);
+            segmentsInPath.push({
+              x1: ax1,
+              y1: heightPt - ay1Raw,
+              x2: ax2,
+              y2: heightPt - ay2Raw,
+              isCurve,
+            });
+          };
+
+          const endPos = decodeConstructPath(args, state, heightPt, pushPointSeg, rectsInPath);
+          if (
+            shouldClose &&
+            endPos &&
+            Math.hypot(endPos.curX - endPos.startX, endPos.curY - endPos.startY) > 0.5
+          ) {
+            pushPointSeg(endPos.curX, endPos.curY, endPos.startX, endPos.startY, false);
+          }
+
+          const scaleFactor = Math.max(0.5, Math.hypot(state.ctm[0], state.ctm[1]));
+          const strokeWidth = Math.max(0.5, state.lineWidth * scaleFactor);
+
+          for (const r of rectsInPath) {
+            if (isFilled && r.h <= 3.5 && r.w >= 8) {
+              hSegments.push({
+                x1: r.x,
+                x2: r.x + r.w,
+                y: r.y + r.h / 2,
+                thickness: Math.max(0.75, r.h),
                 color: state.fillColor,
               });
+            } else if (isFilled && r.w <= 3.5 && r.h >= 8) {
+              vSegments.push({
+                x: r.x + r.w / 2,
+                y1: r.y,
+                y2: r.y + r.h,
+                thickness: Math.max(0.75, r.w),
+                color: state.fillColor,
+              });
+            } else {
+              if (isFilled && r.w >= 8 && r.h >= 6 && state.fillColor !== '#FFFFFF') {
+                filledRects.push({
+                  x: r.x,
+                  y: r.y,
+                  w: r.w,
+                  h: r.h,
+                  color: state.fillColor,
+                });
+              }
+              if (isStroked && r.w >= 6 && r.h >= 6) {
+                hSegments.push(
+                  { x1: r.x, x2: r.x + r.w, y: r.y, thickness: strokeWidth, color: state.strokeColor },
+                  { x1: r.x, x2: r.x + r.w, y: r.y + r.h, thickness: strokeWidth, color: state.strokeColor }
+                );
+                vSegments.push(
+                  { x: r.x, y1: r.y, y2: r.y + r.h, thickness: strokeWidth, color: state.strokeColor },
+                  { x: r.x + r.w, y1: r.y, y2: r.y + r.h, thickness: strokeWidth, color: state.strokeColor }
+                );
+              }
             }
-            if (isStroked && r.w >= 6 && r.h >= 6) {
+          }
+
+          const hasCurves = segmentsInPath.some((s) => s.isCurve);
+          for (const s of segmentsInPath) {
+            const dx = Math.abs(s.x2 - s.x1);
+            const dy = Math.abs(s.y2 - s.y1);
+            const len = Math.hypot(dx, dy);
+            if (len < 0.02) continue;
+
+            if (!hasCurves && !s.isCurve && dy <= 1.5 && len >= 6) {
               hSegments.push({
-                x1: r.x,
-                x2: r.x + r.w,
-                y: r.y,
+                x1: Math.min(s.x1, s.x2),
+                x2: Math.max(s.x1, s.x2),
+                y: (s.y1 + s.y2) / 2,
                 thickness: strokeWidth,
-                color: state.strokeColor,
+                color: isStroked ? state.strokeColor : state.fillColor,
               });
-              hSegments.push({
-                x1: r.x,
-                x2: r.x + r.w,
-                y: r.y + r.h,
-                thickness: strokeWidth,
-                color: state.strokeColor,
-              });
+            } else if (!hasCurves && !s.isCurve && dx <= 1.5 && len >= 6) {
               vSegments.push({
-                x: r.x,
-                y1: r.y,
-                y2: r.y + r.h,
+                x: (s.x1 + s.x2) / 2,
+                y1: Math.min(s.y1, s.y2),
+                y2: Math.max(s.y1, s.y2),
                 thickness: strokeWidth,
-                color: state.strokeColor,
+                color: isStroked ? state.strokeColor : state.fillColor,
               });
-              vSegments.push({
-                x: r.x + r.w,
-                y1: r.y,
-                y2: r.y + r.h,
-                thickness: strokeWidth,
-                color: state.strokeColor,
+            } else if (nonGridVectors.length < MAX_VECTOR_PRIMITIVES) {
+              nonGridVectors.push({
+                ...s,
+                color: isStroked ? state.strokeColor : state.fillColor,
               });
             }
           }
-        }
-
-        const hasCurves = segmentsInPath.some((s) => s.isCurve);
-        for (const s of segmentsInPath) {
-          const dx = Math.abs(s.x2 - s.x1);
-          const dy = Math.abs(s.y2 - s.y1);
-          const len = Math.hypot(dx, dy);
-          if (len < 1) continue;
-
-          if (!hasCurves && !s.isCurve && dy <= 1.5 && len >= 6) {
-            hSegments.push({
-              x1: Math.min(s.x1, s.x2),
-              x2: Math.max(s.x1, s.x2),
-              y: (s.y1 + s.y2) / 2,
-              thickness: strokeWidth,
-              color: isStroked ? state.strokeColor : state.fillColor,
-            });
-          } else if (!hasCurves && !s.isCurve && dx <= 1.5 && len >= 6) {
-            vSegments.push({
-              x: (s.x1 + s.x2) / 2,
-              y1: Math.min(s.y1, s.y2),
-              y2: Math.max(s.y1, s.y2),
-              thickness: strokeWidth,
-              color: isStroked ? state.strokeColor : state.fillColor,
-            });
-          } else {
-            nonGridVectors.push({
-              ...s,
-              color: isStroked ? state.strokeColor : state.fillColor,
+        } else if (
+          fn === OPS.paintImageXObject ||
+          fn === OPS.paintJpegXObject ||
+          fn === OPS.paintImageMaskXObject ||
+          fn === OPS.paintInlineImageXObject
+        ) {
+          const p0 = applyMatrix(state.ctm, 0, 0);
+          const p1 = applyMatrix(state.ctm, 1, 0);
+          const p2 = applyMatrix(state.ctm, 0, 1);
+          const p3 = applyMatrix(state.ctm, 1, 1);
+          const xs = [p0[0], p1[0], p2[0], p3[0]];
+          const ys = [
+            heightPt - p0[1],
+            heightPt - p1[1],
+            heightPt - p2[1],
+            heightPt - p3[1],
+          ];
+          const minX = Math.max(0, minVal(xs));
+          const maxX = Math.min(widthPt, maxVal(xs));
+          const minY = Math.max(0, minVal(ys));
+          const maxY = Math.min(heightPt, maxVal(ys));
+          const w = maxX - minX;
+          const h = maxY - minY;
+          if (w >= 8 && h >= 8) {
+            rawImages.push({
+              objId: args && typeof args[0] === 'string' ? args[0] : null,
+              inlineObj:
+                fn === OPS.paintInlineImageXObject && args && typeof args[0] === 'object'
+                  ? args[0]
+                  : null,
+              x: minX,
+              y: minY,
+              w,
+              h,
             });
           }
-        }
-      } else if (
-        fn === OPS.paintImageXObject ||
-        fn === OPS.paintJpegXObject ||
-        fn === OPS.paintImageMaskXObject ||
-        fn === OPS.paintInlineImageXObject
-      ) {
-        const p0 = applyMatrix(state.ctm, 0, 0);
-        const p1 = applyMatrix(state.ctm, 1, 0);
-        const p2 = applyMatrix(state.ctm, 0, 1);
-        const p3 = applyMatrix(state.ctm, 1, 1);
-        const xs = [p0[0], p1[0], p2[0], p3[0]];
-        const ys = [
-          heightPt - p0[1],
-          heightPt - p1[1],
-          heightPt - p2[1],
-          heightPt - p3[1],
-        ];
-        const minX = Math.max(0, Math.min(...xs));
-        const maxX = Math.min(widthPt, Math.max(...xs));
-        const minY = Math.max(0, Math.min(...ys));
-        const maxY = Math.min(heightPt, Math.max(...ys));
-        const w = maxX - minX;
-        const h = maxY - minY;
-        if (w >= 8 && h >= 8) {
-          rawImages.push({
-            objId: args && typeof args[0] === 'string' ? args[0] : null,
-            x: minX,
-            y: minY,
-            w,
-            h,
-          });
         }
       }
+    } catch (opErr) {
+      console.warn(`Cảnh báo đọc đồ họa trang ${pageNumber}:`, opErr);
     }
 
     // Associate operator text colors + fallback canvas ink color sampling
@@ -2360,32 +2665,32 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       }
     }
 
-    // Extract raster images
     const images = [];
     for (const imgInfo of rawImages) {
-      const bytes = await extractPdfImageObject(
-        page,
-        imgInfo.objId,
-        canvas,
-        imgInfo,
-        widthPt,
-        heightPt
-      );
-      images.push({
-        x: imgInfo.x,
-        y: imgInfo.y,
-        w: imgInfo.w,
-        h: imgInfo.h,
-        bytes,
-        kind: 'raster',
-        isSignatureOrSeal: false,
-      });
+      try {
+        const bytes = await extractPdfImageObject(
+          page,
+          imgInfo,
+          canvas,
+          widthPt,
+          heightPt
+        );
+        images.push({
+          x: imgInfo.x,
+          y: imgInfo.y,
+          w: imgInfo.w,
+          h: imgInfo.h,
+          bytes,
+          kind: 'raster',
+          isSignatureOrSeal: false,
+        });
+      } catch {
+        // Ignore single broken image object without aborting the page
+      }
     }
 
-    // Cluster non-grid vector regions (signatures, red seals, vector drawings) and snapshot them as PNG
-    const vectorRegions = clusterVectorPrimitives(nonGridVectors, widthPt, heightPt);
+    const vectorRegions = clusterVectorPrimitives(nonGridVectors, widthPt, heightPt, textItems);
     for (const region of vectorRegions) {
-      // Avoid double-capturing if already covered by an extracted raster image
       const alreadyCovered = images.some(
         (im) =>
           Math.max(0, Math.min(im.x + im.w, region.x + region.w) - Math.max(im.x, region.x)) *
@@ -2394,29 +2699,32 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       );
       if (alreadyCovered) continue;
 
-      const cropped = await cropCanvasRegionToPng(
-        canvas,
-        region.x,
-        region.y,
-        region.w,
-        region.h,
-        widthPt,
-        heightPt
-      );
-      images.push({
-        x: cropped.x,
-        y: cropped.y,
-        w: cropped.w,
-        h: cropped.h,
-        bytes: cropped.bytes,
-        kind: 'vector-graphic',
-        isSignatureOrSeal: Boolean(region.hasRed || region.hasBlue || region.y > heightPt * 0.5),
-        hasRedSeal: region.hasRed,
-        hasBlueInk: region.hasBlue,
-      });
+      try {
+        const cropped = await cropCanvasRegionToPng(
+          canvas,
+          region.x,
+          region.y,
+          region.w,
+          region.h,
+          widthPt,
+          heightPt
+        );
+        images.push({
+          x: cropped.x,
+          y: cropped.y,
+          w: cropped.w,
+          h: cropped.h,
+          bytes: cropped.bytes,
+          kind: 'vector-graphic',
+          isSignatureOrSeal: Boolean(region.hasRed || region.hasBlue || region.y > heightPt * 0.5),
+          hasRedSeal: region.hasRed,
+          hasBlueInk: region.hasBlue,
+        });
+      } catch {
+        // Ignore crop failure
+      }
     }
 
-    // Scanned page detection & Vietnamese OCR fallback
     let isScannedPage = false;
     const hasBigImage = images.some((im) => im.w * im.h > widthPt * heightPt * 0.3);
     if (extractableCharCount < 20 && (hasBigImage || pageHasVisibleInk(canvas))) {
@@ -2428,7 +2736,7 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       });
       try {
         const Tesseract = await getTesseract();
-        const worker = await Tesseract.createWorker('vie');
+        const worker = await Tesseract.createWorker('vie', 1, { workerBlobURL: true });
         const ocrRes = await worker.recognize(canvas);
         await worker.terminate();
 
@@ -2441,7 +2749,7 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
           const ly = (bx.y0 || 0) / RENDER_SCALE;
           const lw = Math.max(10, ((bx.x1 || 0) - (bx.x0 || 0)) / RENDER_SCALE);
           const lh = Math.max(10, ((bx.y1 || 0) - (bx.y0 || 0)) / RENDER_SCALE);
-          const estFont = Math.max(9, Math.min(22, lh * 0.78));
+          const estFont = Math.max(9, Math.min(22, Math.round(lh * 0.78 * 2) / 2));
           textItems.push({
             text: cleanLine,
             x: lx,
@@ -2449,7 +2757,7 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
             baselineY: ly + estFont * 0.82,
             w: lw,
             h: lh,
-            fontSize: Number(estFont.toFixed(1)),
+            fontSize: estFont,
             fontFamily: 'Times New Roman',
             originalFont: 'OCR-Tesseract-vie',
             bold: false,
@@ -2464,7 +2772,6 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
             hasEOL: true,
           });
         }
-        // Remove full-page background scan image so OCR text isn't buried under a full-page picture
         for (let idx = images.length - 1; idx >= 0; idx -= 1) {
           if (images[idx].w * images[idx].h > widthPt * heightPt * 0.45) {
             images.splice(idx, 1);
@@ -2502,6 +2809,22 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
+function minVal(arr) {
+  let m = arr[0];
+  for (let i = 1; i < arr.length; i += 1) {
+    if (arr[i] < m) m = arr[i];
+  }
+  return m;
+}
+
+function maxVal(arr) {
+  let m = arr[0];
+  for (let i = 1; i < arr.length; i += 1) {
+    if (arr[i] > m) m = arr[i];
+  }
+  return m;
+}
+
 function clusterValues(values, tolerance = 3.5) {
   if (!values.length) return [];
   const sorted = [...values].sort((a, b) => a - b);
@@ -2515,6 +2838,54 @@ function clusterValues(values, tolerance = 3.5) {
     }
   }
   return clusters.map((c) => c.reduce((s, n) => s + n, 0) / c.length);
+}
+
+function mergeCollinearSegments(segments, isHoriz) {
+  if (!segments.length) return [];
+  const sorted = [...segments].sort((a, b) => {
+    const pa = isHoriz ? a.y : a.x;
+    const pb = isHoriz ? b.y : b.x;
+    if (Math.abs(pa - pb) > 2.0) return pa - pb;
+    return (isHoriz ? a.x1 : a.y1) - (isHoriz ? b.x1 : b.y1);
+  });
+
+  const merged = [];
+  for (const seg of sorted) {
+    const pos = isHoriz ? seg.y : seg.x;
+    const s1 = isHoriz ? seg.x1 : seg.y1;
+    const s2 = isHoriz ? seg.x2 : seg.y2;
+
+    let attached = false;
+    for (let i = merged.length - 1; i >= Math.max(0, merged.length - 8); i -= 1) {
+      const m = merged[i];
+      const mPos = isHoriz ? m.y : m.x;
+      const ms1 = isHoriz ? m.x1 : m.y1;
+      const ms2 = isHoriz ? m.x2 : m.y2;
+      if (
+        Math.abs(mPos - pos) <= 2.0 &&
+        s1 <= ms2 + 3.0 &&
+        s2 >= ms1 - 3.0 &&
+        colorLuminance(m.color) < 200 === colorLuminance(seg.color) < 200
+      ) {
+        if (isHoriz) {
+          m.x1 = Math.min(ms1, s1);
+          m.x2 = Math.max(ms2, s2);
+          m.y = (mPos + pos) / 2;
+        } else {
+          m.y1 = Math.min(ms1, s1);
+          m.y2 = Math.max(ms2, s2);
+          m.x = (mPos + pos) / 2;
+        }
+        m.thickness = Math.max(m.thickness || 0.75, seg.thickness || 0.75);
+        attached = true;
+        break;
+      }
+    }
+    if (!attached) {
+      merged.push({ ...seg });
+    }
+  }
+  return merged;
 }
 
 function mergeRanges(ranges) {
@@ -2605,7 +2976,7 @@ function groupItemsIntoLines(items) {
   for (const item of sorted) {
     const tol = Math.max(3.5, item.fontSize * 0.45);
     let targetLine = null;
-    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i -= 1) {
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 5); i -= 1) {
       if (Math.abs(lines[i].baselineY - item.baselineY) <= tol) {
         targetLine = lines[i];
         break;
@@ -2628,7 +2999,7 @@ function groupItemsIntoLines(items) {
   for (const line of lines) {
     line.items.sort((a, b) => a.x - b.x);
     line.x = line.items[0].x;
-    line.rightX = Math.max(...line.items.map((it) => it.x + it.w));
+    line.rightX = maxVal(line.items.map((it) => it.x + it.w));
     line.width = line.rightX - line.x;
     line.fontSize =
       line.items.reduce((s, it) => s + it.fontSize, 0) / line.items.length;
@@ -2637,6 +3008,33 @@ function groupItemsIntoLines(items) {
 
   lines.sort((a, b) => a.baselineY - b.baselineY);
   return lines;
+}
+
+function splitLineClusters(line, minGapPt = 18) {
+  const clusters = [];
+  let cur = [line.items[0]];
+  for (let i = 1; i < line.items.length; i += 1) {
+    const prev = line.items[i - 1];
+    const item = line.items[i];
+    if (item.x - (prev.x + prev.w) >= minGapPt) {
+      clusters.push(cur);
+      cur = [item];
+    } else {
+      cur.push(item);
+    }
+  }
+  clusters.push(cur);
+  return clusters.map((c) => {
+    const x1 = c[0].x;
+    const x2 = maxVal(c.map((it) => it.x + it.w));
+    return {
+      items: c,
+      x1,
+      x2,
+      center: (x1 + x2) / 2,
+      text: buildLinePlainText(c),
+    };
+  });
 }
 
 function buildLinePlainText(items) {
@@ -2655,7 +3053,7 @@ function buildLinePlainText(items) {
   return out.trim();
 }
 
-function itemsToRuns(items, addWarningRef) {
+function itemsToRuns(items, addWarningRef, tabGapSet = null) {
   if (!items.length) return [];
   const runs = [];
 
@@ -2664,15 +3062,20 @@ function itemsToRuns(items, addWarningRef) {
     let prefix = '';
     if (i > 0) {
       const prev = items[i - 1];
-      const sameLine = Math.abs(prev.baselineY - cur.baselineY) <= Math.max(3.5, cur.fontSize * 0.45);
-      if (sameLine) {
-        const gap = cur.x - (prev.x + prev.w);
-        const minFs = Math.min(prev.fontSize, cur.fontSize);
-        if (gap > minFs * 0.16 && !prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
+      if (tabGapSet && tabGapSet.has(i)) {
+        runs.push({ type: 'tab' });
+      } else {
+        const sameLine =
+          Math.abs(prev.baselineY - cur.baselineY) <= Math.max(3.5, cur.fontSize * 0.45);
+        if (sameLine) {
+          const gap = cur.x - (prev.x + prev.w);
+          const minFs = Math.min(prev.fontSize, cur.fontSize);
+          if (gap > minFs * 0.16 && !prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
+            prefix = ' ';
+          }
+        } else if (!prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
           prefix = ' ';
         }
-      } else if (!prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
-        prefix = ' ';
       }
     }
 
@@ -2682,6 +3085,7 @@ function itemsToRuns(items, addWarningRef) {
         : null;
 
     const run = {
+      type: 'text',
       text: `${prefix}${cur.text}`,
       fontFamily: cur.fontFamily,
       fontSize: cur.fontSize,
@@ -2690,7 +3094,7 @@ function itemsToRuns(items, addWarningRef) {
       underline: cur.underline,
       color: (cur.color || '#000000').replace('#', ''),
       highlightIssue: Boolean(
-        cur.encodingIssue || cur.rotatedIssue || cur.isOcr
+        cur.encodingIssue || cur.rotatedIssue || (cur.isOcr && cur.ocrConfidence < 82)
       ),
       warningId,
     };
@@ -2698,6 +3102,7 @@ function itemsToRuns(items, addWarningRef) {
     const last = runs[runs.length - 1];
     if (
       last &&
+      last.type === 'text' &&
       last.fontFamily === run.fontFamily &&
       Math.abs(last.fontSize - run.fontSize) < 0.4 &&
       last.bold === run.bold &&
@@ -2721,11 +3126,11 @@ function inferLineAlignment(line, boxLeft, boxRight) {
   const rightGap = boxRight - line.rightX;
   const centerDiff = Math.abs(line.x + line.width / 2 - (boxLeft + boxWidth / 2));
 
-  if (line.width < boxWidth * 0.84) {
-    if (centerDiff <= Math.max(10, boxWidth * 0.045) && leftGap > 12 && rightGap > 12) {
+  if (line.width < boxWidth * 0.85) {
+    if (centerDiff <= Math.max(10, boxWidth * 0.05) && leftGap > 10 && rightGap > 10) {
       return 'center';
     }
-    if (rightGap <= 18 && leftGap > boxWidth * 0.25) {
+    if (rightGap <= 16 && leftGap > boxWidth * 0.25) {
       return 'right';
     }
   }
@@ -2753,10 +3158,8 @@ function buildParagraphsFromLines(
   options = {}
 ) {
   if (!lines.length) return [];
-  const { forceCenter = false, defaultSpaceAfterPt = 4 } = options;
-  const boxWidth = Math.max(40, boxRight - boxLeft);
+  const { forceCenter = false, defaultSpaceAfterPt = 0, insideCell = false } = options;
 
-  // Estimate baseline-to-baseline line pitch
   const pitches = [];
   for (let i = 1; i < lines.length; i += 1) {
     const dy = lines[i].baselineY - lines[i - 1].baselineY;
@@ -2779,10 +3182,15 @@ function buildParagraphsFromLines(
     const prevLooksShort = prev.rightX < boxRight - Math.max(36, prev.fontSize * 3.5);
     const prevEndsSentence = /[.!?:;)]$/.test(prev.text);
 
+    const prevHasWideTabs = splitLineClusters(prev, Math.max(20, prev.fontSize * 2.1)).length >= 2;
+    const curHasWideTabs = splitLineClusters(cur, Math.max(20, cur.fontSize * 2.1)).length >= 2;
+
     const shouldBreak =
       dy > medianPitch * 1.45 ||
       curAlign !== prevAlign ||
       Boolean(curList) ||
+      prevHasWideTabs ||
+      curHasWideTabs ||
       indentJump > 10 ||
       Math.abs(cur.fontSize - prev.fontSize) >= 1.5 ||
       (prevLooksShort && (prevEndsSentence || prevAlign !== 'left' || cur.x > boxLeft + 14));
@@ -2798,14 +3206,37 @@ function buildParagraphsFromLines(
   for (let gi = 0; gi < groups.length; gi += 1) {
     const gLines = groups[gi];
     const firstLine = gLines[0];
-    const alignDetected = forceCenter
+
+    // Check for single-line intra-line tab stops (e.g. "Họ và tên: ...    Ngày sinh: ...")
+    let tabStopsPt = null;
+    let tabGapSet = null;
+    if (gLines.length === 1 && !forceCenter) {
+      const gapThresh = Math.max(20, firstLine.fontSize * 2.1);
+      const clusters = splitLineClusters(firstLine, gapThresh);
+      if (clusters.length >= 2) {
+        tabStopsPt = [];
+        tabGapSet = new Set();
+        let itemIdx = 0;
+        for (let ci = 0; ci < clusters.length; ci += 1) {
+          if (ci > 0) {
+            tabGapSet.add(itemIdx);
+            tabStopsPt.push(Number(Math.max(12, clusters[ci].x1 - boxLeft).toFixed(1)));
+          }
+          itemIdx += clusters[ci].items.length;
+        }
+      }
+    }
+
+    const alignDetected = tabStopsPt
+      ? 'left'
+      : forceCenter
       ? 'center'
       : inferLineAlignment(firstLine, boxLeft, boxRight);
 
-    // Detect justified body paragraph when multi-line left-aligned reaches near right edge
     let alignment = alignDetected;
     if (
       !forceCenter &&
+      !tabStopsPt &&
       gLines.length >= 2 &&
       alignment === 'left' &&
       gLines.slice(0, -1).every((ln) => boxRight - ln.rightX <= 22)
@@ -2821,12 +3252,12 @@ function buildParagraphsFromLines(
     if (alignment === 'left' || alignment === 'both') {
       const bodyLeft =
         gLines.length >= 2
-          ? Math.min(...gLines.slice(1).map((l) => l.x))
+          ? minVal(gLines.slice(1).map((l) => l.x))
           : firstLine.x;
       leftIndentPt = Math.max(0, bodyLeft - boxLeft);
       if (gLines.length >= 2) {
         firstLineIndentPt = Math.max(0, firstLine.x - bodyLeft);
-      } else if (firstLine.x - boxLeft >= 14 && !listInfo) {
+      } else if (firstLine.x - boxLeft >= 14 && !listInfo && !tabStopsPt) {
         firstLineIndentPt = firstLine.x - boxLeft;
         leftIndentPt = 0;
       }
@@ -2842,17 +3273,16 @@ function buildParagraphsFromLines(
       const avgDy =
         (gLines[gLines.length - 1].baselineY - gLines[0].baselineY) /
         (gLines.length - 1);
-      lineSpacingMultiple = clamp(avgDy / Math.max(8, firstLine.fontSize * 1.15), 1.0, 2.0);
+      lineSpacingMultiple = clamp(avgDy / Math.max(8, firstLine.fontSize * 1.15), 1.0, 1.85);
     }
 
     let spaceBeforePt = 0;
     if (gi > 0) {
       const prevGroup = groups[gi - 1];
       const gap = firstLine.y - prevGroup[prevGroup.length - 1].bottomY;
-      spaceBeforePt = clamp(Math.round(gap * 0.45), 0, 24);
+      spaceBeforePt = clamp(Math.round(gap * (insideCell ? 0.45 : 0.7)), 0, 32);
     }
 
-    // Flatten lines into runs; strip bullet marker only if mapped to native OOXML bullet list
     const mergedItems = [];
     for (let li = 0; li < gLines.length; li += 1) {
       const line = gLines[li];
@@ -2873,7 +3303,7 @@ function buildParagraphsFromLines(
       }
     }
 
-    const runs = itemsToRuns(mergedItems, addWarningRef);
+    const runs = itemsToRuns(mergedItems, addWarningRef, tabGapSet);
     const hasHighlight = runs.some((r) => r.highlightIssue);
     const warningId = runs.find((r) => r.warningId)?.warningId || null;
 
@@ -2885,6 +3315,7 @@ function buildParagraphsFromLines(
       leftIndentPt: Number(leftIndentPt.toFixed(1)),
       firstLineIndentPt: Number(firstLineIndentPt.toFixed(1)),
       hangingPt,
+      tabStopsPt,
       lineSpacingMultiple: Number(lineSpacingMultiple.toFixed(2)),
       spaceBeforePt,
       spaceAfterPt: defaultSpaceAfterPt,
@@ -2897,11 +3328,19 @@ function buildParagraphsFromLines(
   return paragraphs;
 }
 
-function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSegs, addWarning) {
-  const { hSegments, vSegments, filledRects, textItems, images } = page;
+function detectVectorTables(
+  page,
+  hSegments,
+  vSegments,
+  margins,
+  consumedTextSet,
+  consumedImageSet,
+  consumedHSegs,
+  addWarning
+) {
+  const { filledRects, textItems, images, widthPt, heightPt } = page;
   if (hSegments.length < 2 || vSegments.length < 2) return [];
 
-  // Build adjacency graph between H-segments and V-segments that touch/intersect
   const tol = 4.0;
   const hAdj = hSegments.map(() => []);
   const vAdj = vSegments.map(() => []);
@@ -2967,20 +3406,34 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
     const tblX2 = colXs[colXs.length - 1];
     const tblY1 = rowYs[0];
     const tblY2 = rowYs[rowYs.length - 1];
-    if (tblX2 - tblX1 < 30 || tblY2 - tblY1 < 14) continue;
-
-    compH.forEach((idx) => consumedHSegs.add(idx));
+    const tblW = tblX2 - tblX1;
+    const tblH = tblY2 - tblY1;
+    if (tblW < 30 || tblH < 14) continue;
 
     const numRows = rowYs.length - 1;
     const numCols = colXs.length - 1;
+
+    // Ignore decorative full-page border frames that would swallow the entire page into 1 cell
+    if (tblW > widthPt * 0.86 && tblH > heightPt * 0.78 && numRows <= 2 && numCols <= 2) {
+      compH.forEach((idx) => consumedHSegs.add(idx));
+      continue;
+    }
+
+    compH.forEach((idx) => consumedHSegs.add(idx));
+
     const visitedGrid = Array.from({ length: numRows }, () =>
       Array(numCols).fill(false)
     );
 
-    const colWidthsPt = [];
+    const rawWidths = [];
     for (let c = 0; c < numCols; c += 1) {
-      colWidthsPt.push(Number((colXs[c + 1] - colXs[c]).toFixed(1)));
+      rawWidths.push(Math.max(16, colXs[c + 1] - colXs[c]));
     }
+    const rawSum = rawWidths.reduce((s, w) => s + w, 0);
+    const maxAllowedW = Math.max(margins.contentWidth, widthPt - 48);
+    const widthScale = rawSum > maxAllowedW ? maxAllowedW / rawSum : 1;
+    const colWidthsPt = rawWidths.map((w) => Number((w * widthScale).toFixed(1)));
+    const scaledTblW = Number(colWidthsPt.reduce((s, w) => s + w, 0).toFixed(1));
 
     const rows = Array.from({ length: numRows }, () => []);
     let irregularWarningNeeded = false;
@@ -2992,6 +3445,7 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
         let colSpan = 1;
         while (
           c + colSpan < numCols &&
+          !visitedGrid[r][c + colSpan] &&
           !hasVerticalCoverage(subV, colXs[c + colSpan], rowYs[r], rowYs[r + 1])
         ) {
           colSpan += 1;
@@ -3000,22 +3454,24 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
         let rowSpan = 1;
         while (
           r + rowSpan < numRows &&
-          !hasHorizontalCoverage(
-            subH,
-            rowYs[r + rowSpan],
-            colXs[c],
-            colXs[c + colSpan]
-          )
+          !hasHorizontalCoverage(subH, rowYs[r + rowSpan], colXs[c], colXs[c + colSpan])
         ) {
-          // Ensure no conflicting vertical split inside the candidate downward extension
-          let conflict = false;
-          for (let cc = c + 1; cc < c + colSpan; cc += 1) {
-            if (hasVerticalCoverage(subV, colXs[cc], rowYs[r + rowSpan], rowYs[r + rowSpan + 1])) {
-              conflict = true;
+          let blocked = false;
+          for (let cc = c; cc < c + colSpan; cc += 1) {
+            if (visitedGrid[r + rowSpan][cc]) {
+              blocked = true;
               break;
             }
           }
-          if (conflict) break;
+          if (!blocked) {
+            for (let cc = c + 1; cc < c + colSpan; cc += 1) {
+              if (hasVerticalCoverage(subV, colXs[cc], rowYs[r + rowSpan], rowYs[r + rowSpan + 1])) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (blocked) break;
           rowSpan += 1;
         }
 
@@ -3064,10 +3520,10 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
         const cellLines = groupItemsIntoLines(cellTextItems);
         const cellBlocks = buildParagraphsFromLines(
           cellLines,
-          cx1 + 3,
-          cx2 - 3,
+          cx1 + 2,
+          cx2 - 2,
           () => null,
-          { defaultSpaceAfterPt: 2 }
+          { defaultSpaceAfterPt: 1, insideCell: true }
         );
         for (const im of cellImages) {
           cellBlocks.push({
@@ -3086,7 +3542,6 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
           right: getBorderStyleForEdge(subV, false, cx2, cy1, cy2),
         };
 
-        // Emit cell (with vMerge restart) and continuation cells on spanned rows
         rows[r].push({
           colIndex: c,
           colSpan,
@@ -3129,7 +3584,7 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
         title: 'Bảng có cấu trúc ô gộp/đường kẻ phức tạp',
         detail:
           'Một số đường chia ô không khép kín hoàn toàn nên đã được suy luận thành ô gộp; cần kiểm tra lại ranh giới ô trong Word.',
-        bbox: { x: tblX1, y: tblY1, w: tblX2 - tblX1, h: tblY2 - tblY1 },
+        bbox: { x: tblX1, y: tblY1, w: tblW, h: tblH },
       });
     }
 
@@ -3138,7 +3593,7 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
       y: tblY1,
       bottomY: tblY2,
       x: tblX1,
-      widthPt: tblX2 - tblX1,
+      widthPt: scaledTblW,
       colWidthsPt,
       hasBorders: true,
       rows,
@@ -3149,7 +3604,198 @@ function detectVectorTables(page, consumedTextSet, consumedImageSet, consumedHSe
   return tables;
 }
 
-function createTwoColumnCellBlocks(
+// Modern borderless-vertical tables (invoices, financial reports, academic 3-line tables)
+function detectHorizontalRuleTables(
+  page,
+  hSegments,
+  margins,
+  consumedTextSet,
+  consumedImageSet,
+  consumedHSegs,
+  addWarning
+) {
+  const { textItems } = page;
+  const availH = [];
+  hSegments.forEach((seg, idx) => {
+    if (consumedHSegs.has(idx)) return;
+    if (seg.x2 - seg.x1 >= margins.contentWidth * 0.52) {
+      availH.push({ seg, idx });
+    }
+  });
+  if (availH.length < 3) return [];
+
+  availH.sort((a, b) => a.seg.y - b.seg.y);
+  const tables = [];
+
+  let start = 0;
+  while (start < availH.length) {
+    const group = [availH[start]];
+    let end = start + 1;
+    while (end < availH.length) {
+      const prev = availH[end - 1].seg;
+      const cur = availH[end].seg;
+      if (
+        cur.y - prev.y <= 220 &&
+        Math.abs(cur.x1 - prev.x1) <= 24 &&
+        Math.abs(cur.x2 - prev.x2) <= 24
+      ) {
+        group.push(availH[end]);
+        end += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (group.length >= 3) {
+      const tblX1 = minVal(group.map((g) => g.seg.x1));
+      const tblX2 = maxVal(group.map((g) => g.seg.x2));
+      const tblY1 = group[0].seg.y;
+      const tblY2 = group[group.length - 1].seg.y;
+
+      const candidateIndices = [];
+      textItems.forEach((it, tidx) => {
+        if (consumedTextSet.has(tidx)) return;
+        const my = it.y + it.h / 2;
+        if (my >= tblY1 - 2 && my <= tblY2 + 2 && it.x >= tblX1 - 8 && it.x + it.w <= tblX2 + 8) {
+          candidateIndices.push(tidx);
+        }
+      });
+
+      const lines = groupItemsIntoLines(candidateIndices.map((idx) => textItems[idx]));
+      const multiColLines = lines.filter((ln) => splitLineClusters(ln, 16).length >= 2);
+      if (lines.length >= 2 && multiColLines.length >= 2) {
+        // Infer column boundaries from clustered X-starts across multi-column rows
+        const starts = [];
+        for (const ln of multiColLines) {
+          for (const c of splitLineClusters(ln, 16)) {
+            starts.push(c.x1);
+          }
+        }
+        const colStarts = clusterValues(starts, 18);
+        if (colStarts.length >= 2 && colStarts.length <= 8) {
+          group.forEach((g) => consumedHSegs.add(g.idx));
+          candidateIndices.forEach((tidx) => consumedTextSet.add(tidx));
+
+          const numCols = colStarts.length;
+          const colBounds = [...colStarts];
+          const colWidthsPt = [];
+          for (let c = 0; c < numCols; c += 1) {
+            const left = c === 0 ? tblX1 : colBounds[c];
+            const right = c === numCols - 1 ? tblX2 : colBounds[c + 1];
+            colWidthsPt.push(Number(Math.max(28, right - left).toFixed(1)));
+          }
+          const sumW = colWidthsPt.reduce((s, w) => s + w, 0);
+          const scale = sumW > 0 ? (tblX2 - tblX1) / sumW : 1;
+          const finalWidths = colWidthsPt.map((w) => Number((w * scale).toFixed(1)));
+
+          // Build rows separated by horizontal lines or visual lines
+          const rowBands = [];
+          for (let gi = 0; gi < group.length - 1; gi += 1) {
+            const yTop = group[gi].seg.y;
+            const yBot = group[gi + 1].seg.y;
+            const bandLines = lines.filter((ln) => ln.baselineY >= yTop && ln.baselineY <= yBot);
+            if (gi === 0 && bandLines.length === 1) {
+              rowBands.push({ yTop, yBot, lines: bandLines, topRule: group[gi].seg, botRule: group[gi + 1].seg });
+            } else {
+              bandLines.forEach((bl, bi) => {
+                rowBands.push({
+                  yTop: bl.y,
+                  yBot: bl.bottomY,
+                  lines: [bl],
+                  topRule: bi === 0 ? group[gi].seg : null,
+                  botRule: bi === bandLines.length - 1 ? group[gi + 1].seg : null,
+                });
+              });
+            }
+          }
+
+          if (rowBands.length >= 2) {
+            const warningId = addWarning({
+              pageNumber: page.pageNumber,
+              severity: 'info',
+              kind: 'inferred-table',
+              title: 'Bảng không đường kẻ dọc được suy luận từ đường ngang',
+              detail:
+                'PDF gốc chỉ có đường kẻ ngang phân tách hàng; đã dựng thành bảng giữ nguyên độ rộng cột và đường kẻ ngang.',
+              bbox: { x: tblX1, y: tblY1, w: tblX2 - tblX1, h: tblY2 - tblY1 },
+            });
+
+            const rows = rowBands.map((rb) => {
+              const cells = Array.from({ length: numCols }, (_, ci) => ({
+                colIndex: ci,
+                colSpan: 1,
+                rowSpan: 1,
+                vMerge: null,
+                borders: {
+                  top: rb.topRule
+                    ? { sz: Math.max(4, Math.round((rb.topRule.thickness || 0.75) * 8)), color: (rb.topRule.color || '#000000').replace('#', '') }
+                    : null,
+                  bottom: rb.botRule
+                    ? { sz: Math.max(4, Math.round((rb.botRule.thickness || 0.75) * 8)), color: (rb.botRule.color || '#000000').replace('#', '') }
+                    : null,
+                  left: null,
+                  right: null,
+                },
+                fill: null,
+                items: [],
+              }));
+
+              for (const ln of rb.lines) {
+                for (const it of ln.items) {
+                  let bestCol = 0;
+                  let bestDist = Infinity;
+                  for (let c = 0; c < numCols; c += 1) {
+                    const d = Math.abs(it.x - colBounds[c]);
+                    if (it.x >= colBounds[c] - 12 && d < bestDist) {
+                      bestDist = d;
+                      bestCol = c;
+                    }
+                  }
+                  cells[bestCol].items.push(it);
+                }
+              }
+
+              return cells.map((cell) => {
+                const cLeft = cell.colIndex === 0 ? tblX1 : colBounds[cell.colIndex];
+                const cRight = cell.colIndex === numCols - 1 ? tblX2 : colBounds[cell.colIndex + 1];
+                const cLines = groupItemsIntoLines(cell.items);
+                return {
+                  colIndex: cell.colIndex,
+                  colSpan: 1,
+                  rowSpan: 1,
+                  vMerge: null,
+                  borders: cell.borders,
+                  fill: null,
+                  blocks: buildParagraphsFromLines(cLines, cLeft, cRight, () => null, {
+                    defaultSpaceAfterPt: 1,
+                    insideCell: true,
+                  }),
+                };
+              });
+            });
+
+            tables.push({
+              type: 'table',
+              y: tblY1,
+              bottomY: tblY2,
+              x: tblX1,
+              widthPt: Number(finalWidths.reduce((s, w) => s + w, 0).toFixed(1)),
+              colWidthsPt: finalWidths,
+              hasBorders: true,
+              rows,
+              warningId,
+            });
+          }
+        }
+      }
+    }
+    start = end;
+  }
+
+  return tables;
+}
+
+function createColumnCellBlocks(
   textItems,
   images,
   rules,
@@ -3164,7 +3810,7 @@ function createTwoColumnCellBlocks(
     colLeft,
     colRight,
     addWarningRef,
-    { forceCenter: forceCenterText, defaultSpaceAfterPt: 2 }
+    { forceCenter: forceCenterText, defaultSpaceAfterPt: 1, insideCell: true }
   );
 
   const combined = [...paragraphs];
@@ -3197,459 +3843,425 @@ function createTwoColumnCellBlocks(
   return combined;
 }
 
-function detectDecree30Blocks(
+function detectDecree30HeaderBlock(
   page,
   remainingTextIndices,
-  remainingImageIndices,
   standaloneRules,
   margins,
   addWarningRef
 ) {
-  const { textItems, images, widthPt, heightPt, pageNumber } = page;
-  const blocks = [];
-  const usedText = new Set();
-  const usedImages = new Set();
-  const usedRules = new Set();
+  const { textItems, widthPt, heightPt, pageNumber } = page;
+  if (pageNumber !== 1) return null;
 
   const midX = margins.left + (widthPt - margins.left - margins.right) * 0.45;
   const contentWidth = widthPt - margins.left - margins.right;
+  const pageMidX = margins.left + contentWidth / 2;
 
-  // 1. Header Two-Column Block on Page 1 (Cơ quan ban hành | Quốc hiệu, Số | Ngày tháng)
-  if (pageNumber === 1) {
-    const topZoneLimit = heightPt * 0.36;
-    const topIndices = remainingTextIndices.filter(
-      (idx) => textItems[idx].y < topZoneLimit
-    );
-    const topLines = groupItemsIntoLines(topIndices.map((idx) => textItems[idx]));
+  const topZoneLimit = heightPt * 0.36;
+  const topIndices = remainingTextIndices.filter(
+    (idx) => textItems[idx].y < topZoneLimit
+  );
+  const topLines = groupItemsIntoLines(topIndices.map((idx) => textItems[idx]));
 
-    // Find split-column band where lines stay strictly in left/right clusters
-    const leftTopItems = [];
-    const rightTopItems = [];
-    let bandTop = Infinity;
-    let bandBottom = -Infinity;
-    const pageMidX = margins.left + contentWidth / 2;
+  const leftTopItems = [];
+  const rightTopItems = [];
+  let bandTop = Infinity;
+  let bandBottom = -Infinity;
 
-    for (const ln of topLines) {
-      // Split line into horizontal clusters separated by gaps >= 18pt
-      const clusters = [];
-      let curCluster = [ln.items[0]];
-      for (let ci = 1; ci < ln.items.length; ci += 1) {
-        const prev = ln.items[ci - 1];
-        const cur = ln.items[ci];
-        if (cur.x - (prev.x + prev.w) >= 18) {
-          clusters.push(curCluster);
-          curCluster = [cur];
-        } else {
-          curCluster.push(cur);
+  for (const ln of topLines) {
+    const clusters = splitLineClusters(ln, 18);
+    if (clusters.length >= 2) {
+      const cLeftX = clusters[0].x1;
+      const cRightX = clusters[clusters.length - 1].x1;
+      if (cLeftX < pageMidX && cRightX >= midX - 20) {
+        const splitThreshold = (clusters[0].x2 + clusters[1].x1) / 2;
+        for (const it of ln.items) {
+          if (it.x + it.w / 2 < splitThreshold) leftTopItems.push(it);
+          else rightTopItems.push(it);
         }
+        bandTop = Math.min(bandTop, ln.y);
+        bandBottom = Math.max(bandBottom, ln.bottomY);
+        continue;
       }
-      clusters.push(curCluster);
-
-      if (clusters.length >= 2) {
-        const cLeftX = clusters[0][0].x;
-        const cRightX = clusters[clusters.length - 1][0].x;
-        if (cLeftX < pageMidX && cRightX >= midX - 20) {
-          const splitThreshold = (clusters[0][clusters[0].length - 1].x + clusters[0][clusters[0].length - 1].w + clusters[1][0].x) / 2;
-          for (const it of ln.items) {
-            if (it.x + it.w / 2 < splitThreshold) {
-              leftTopItems.push(it);
-            } else {
-              rightTopItems.push(it);
-            }
-          }
-          bandTop = Math.min(bandTop, ln.y);
-          bandBottom = Math.max(bandBottom, ln.bottomY);
-          continue;
-        }
-      }
-
-      // Single-cluster line: stop if it's a centered document title below the header block
-      const lineMid = (ln.x + ln.rightX) / 2;
-      const isCenteredHeading =
-        leftTopItems.length > 0 &&
-        rightTopItems.length > 0 &&
-        (ln.y - bandBottom > 18 || Math.abs(lineMid - pageMidX) < 35) &&
-        ln.x < midX &&
-        ln.rightX > midX - 20;
-      if (isCenteredHeading || (ln.x < midX - 25 && ln.rightX > midX + 35 && clusters.length === 1)) {
-        break;
-      }
-
-      if (lineMid < midX + 10) {
-        leftTopItems.push(...ln.items);
-      } else {
-        rightTopItems.push(...ln.items);
-      }
-      bandTop = Math.min(bandTop, ln.y);
-      bandBottom = Math.max(bandBottom, ln.bottomY);
     }
 
-    const hasQuocHieu = rightTopItems.some((it) =>
-      /CỘNG\s*HÒA|ĐỘC\s*LẬP|Độc\s*lập/i.test(it.text)
-    );
-    if (
+    const lineMid = (ln.x + ln.rightX) / 2;
+    const isCenteredHeading =
       leftTopItems.length > 0 &&
       rightTopItems.length > 0 &&
-      (hasQuocHieu || bandBottom - bandTop <= 130)
-    ) {
-      // Split into upper row (Cơ quan | Quốc hiệu) and lower row (Số hiệu | Ngày tháng) if "Số:" exists
-      const soItem = leftTopItems.find((it) => /^Số\s*:/i.test(it.text.trim()));
-      const splitY = soItem ? soItem.y - 6 : bandBottom + 10;
-
-      const row1Left = leftTopItems.filter((it) => it.y < splitY);
-      const row1Right = rightTopItems.filter((it) => it.y < splitY);
-      const row2Left = leftTopItems.filter((it) => it.y >= splitY);
-      const row2Right = rightTopItems.filter((it) => it.y >= splitY);
-
-      const headerRules = [];
-      standaloneRules.forEach((r, ridx) => {
-        if (r.y >= bandTop - 4 && r.y <= bandBottom + 14) {
-          usedRules.add(ridx);
-          headerRules.push(r);
-        }
-      });
-
-      const leftColW = Number((contentWidth * 0.39).toFixed(1));
-      const rightColW = Number((contentWidth - leftColW).toFixed(1));
-
-      const leftCellRules = headerRules.filter(
-        (r) => (r.x1 + r.x2) / 2 < midX && r.y < splitY
-      );
-      const rightCellRules = headerRules.filter(
-        (r) => (r.x1 + r.x2) / 2 >= midX && r.y < splitY
-      );
-
-      const tableRows = [
-        [
-          {
-            colIndex: 0,
-            colSpan: 1,
-            rowSpan: 1,
-            vMerge: null,
-            borders: null,
-            fill: null,
-            blocks: createTwoColumnCellBlocks(
-              row1Left,
-              [],
-              leftCellRules,
-              margins.left,
-              margins.left + leftColW,
-              addWarningRef,
-              true
-            ),
-          },
-          {
-            colIndex: 1,
-            colSpan: 1,
-            rowSpan: 1,
-            vMerge: null,
-            borders: null,
-            fill: null,
-            blocks: createTwoColumnCellBlocks(
-              row1Right,
-              [],
-              rightCellRules,
-              margins.left + leftColW,
-              margins.left + contentWidth,
-              addWarningRef,
-              true
-            ),
-          },
-        ],
-      ];
-
-      if (row2Left.length > 0 || row2Right.length > 0) {
-        tableRows.push([
-          {
-            colIndex: 0,
-            colSpan: 1,
-            rowSpan: 1,
-            vMerge: null,
-            borders: null,
-            fill: null,
-            blocks: createTwoColumnCellBlocks(
-              row2Left,
-              [],
-              [],
-              margins.left,
-              margins.left + leftColW,
-              addWarningRef,
-              true
-            ),
-          },
-          {
-            colIndex: 1,
-            colSpan: 1,
-            rowSpan: 1,
-            vMerge: null,
-            borders: null,
-            fill: null,
-            blocks: createTwoColumnCellBlocks(
-              row2Right,
-              [],
-              [],
-              margins.left + leftColW,
-              margins.left + contentWidth,
-              addWarningRef,
-              true
-            ),
-          },
-        ]);
-      }
-
-      const selectedSet = new Set([...leftTopItems, ...rightTopItems]);
-      remainingTextIndices.forEach((idx) => {
-        if (selectedSet.has(textItems[idx])) usedText.add(idx);
-      });
-
-      blocks.push({
-        type: 'table',
-        y: bandTop,
-        bottomY: bandBottom,
-        x: margins.left,
-        widthPt: contentWidth,
-        colWidthsPt: [leftColW, rightColW],
-        hasBorders: false,
-        isDecree30Block: true,
-        rows: tableRows,
-        warningId: null,
-      });
-    }
-  }
-
-  // 2. Footer Two-Column Nơi nhận & Chữ ký Block
-  const availIndices = remainingTextIndices.filter((idx) => !usedText.has(idx));
-  const availLines = groupItemsIntoLines(availIndices.map((idx) => textItems[idx]));
-  let sigStartY = null;
-
-  for (const ln of availLines) {
-    if (ln.y < heightPt * 0.35) continue;
-    const hasNoiNhan = ln.items.some(
-      (it) => it.x < midX && /Nơi nhận/i.test(it.text)
-    );
-    const hasSigningTitle = ln.items.some(
-      (it) =>
-        it.x >= midX - 25 &&
-        /\b(TM\.|KT\.|TL\.|TUQ\.|CHỦ TỊCH|PHÓ CHỦ TỊCH|GIÁM ĐỐC|THỦ TRƯỞNG|HIỆU TRƯỞNG|BÍ THƯ)\b/.test(
-          it.text
-        )
-    );
-    if (hasNoiNhan || hasSigningTitle) {
-      sigStartY = ln.y - 4;
+      (ln.y - bandBottom > 18 || Math.abs(lineMid - pageMidX) < 35) &&
+      ln.x < midX &&
+      ln.rightX > midX - 20;
+    if (isCenteredHeading || (ln.x < midX - 25 && ln.rightX > midX + 35 && clusters.length === 1)) {
       break;
     }
+
+    if (lineMid < midX + 10) leftTopItems.push(...ln.items);
+    else rightTopItems.push(...ln.items);
+    bandTop = Math.min(bandTop, ln.y);
+    bandBottom = Math.max(bandBottom, ln.bottomY);
   }
 
-  if (sigStartY !== null) {
-    const leftSigItems = [];
-    const rightSigItems = [];
-    let maxSigY = sigStartY;
-
-    for (const idx of availIndices) {
-      const it = textItems[idx];
-      if (it.y < sigStartY) continue;
-      if (it.x + it.w / 2 < midX - 8) {
-        leftSigItems.push(it);
-      } else {
-        rightSigItems.push(it);
-      }
-      maxSigY = Math.max(maxSigY, it.y + it.h);
-      usedText.add(idx);
-    }
-
-    const sigImages = [];
-    for (const iidx of remainingImageIndices) {
-      const im = images[iidx];
-      if (im.y + im.h >= sigStartY - 8 && im.y <= maxSigY + 40 && im.x + im.w / 2 >= midX - 30) {
-        usedImages.add(iidx);
-        sigImages.push(im);
-      }
-    }
-
-    if (leftSigItems.length > 0 || rightSigItems.length > 0) {
-      const leftColW = Number((contentWidth * 0.45).toFixed(1));
-      const rightColW = Number((contentWidth - leftColW).toFixed(1));
-
-      blocks.push({
-        type: 'table',
-        y: sigStartY,
-        bottomY: maxSigY,
-        x: margins.left,
-        widthPt: contentWidth,
-        colWidthsPt: [leftColW, rightColW],
-        hasBorders: false,
-        isDecree30Block: true,
-        rows: [
-          [
-            {
-              colIndex: 0,
-              colSpan: 1,
-              rowSpan: 1,
-              vMerge: null,
-              borders: null,
-              fill: null,
-              blocks: createTwoColumnCellBlocks(
-                leftSigItems,
-                [],
-                [],
-                margins.left,
-                margins.left + leftColW,
-                addWarningRef,
-                false
-              ),
-            },
-            {
-              colIndex: 1,
-              colSpan: 1,
-              rowSpan: 1,
-              vMerge: null,
-              borders: null,
-              fill: null,
-              blocks: createTwoColumnCellBlocks(
-                rightSigItems,
-                sigImages,
-                [],
-                margins.left + leftColW,
-                margins.left + contentWidth,
-                addWarningRef,
-                true
-              ),
-            },
-          ],
-        ],
-        warningId: null,
-      });
-    }
+  const hasQuocHieu = rightTopItems.some((it) =>
+    /CỘNG\s*HÒA|ĐỘC\s*LẬP|Độc\s*lập/i.test(it.text)
+  );
+  if (
+    !leftTopItems.length ||
+    !rightTopItems.length ||
+    (!hasQuocHieu && bandBottom - bandTop > 130)
+  ) {
+    return null;
   }
 
-  return { blocks, usedText, usedImages, usedRules };
+  const soItem = leftTopItems.find((it) => /^Số\s*:/i.test(it.text.trim()));
+  const splitY = soItem ? soItem.y - 6 : bandBottom + 10;
+
+  const row1Left = leftTopItems.filter((it) => it.y < splitY);
+  const row1Right = rightTopItems.filter((it) => it.y < splitY);
+  const row2Left = leftTopItems.filter((it) => it.y >= splitY);
+  const row2Right = rightTopItems.filter((it) => it.y >= splitY);
+
+  const usedRules = new Set();
+  const headerRules = [];
+  standaloneRules.forEach((r, ridx) => {
+    if (r.y >= bandTop - 4 && r.y <= bandBottom + 14) {
+      usedRules.add(ridx);
+      headerRules.push(r);
+    }
+  });
+
+  const leftColW = Number((contentWidth * 0.39).toFixed(1));
+  const rightColW = Number((contentWidth - leftColW).toFixed(1));
+
+  const leftCellRules = headerRules.filter(
+    (r) => (r.x1 + r.x2) / 2 < midX && r.y < splitY
+  );
+  const rightCellRules = headerRules.filter(
+    (r) => (r.x1 + r.x2) / 2 >= midX && r.y < splitY
+  );
+
+  const tableRows = [
+    [
+      {
+        colIndex: 0,
+        colSpan: 1,
+        rowSpan: 1,
+        vMerge: null,
+        borders: null,
+        fill: null,
+        blocks: createColumnCellBlocks(
+          row1Left,
+          [],
+          leftCellRules,
+          margins.left,
+          margins.left + leftColW,
+          addWarningRef,
+          true
+        ),
+      },
+      {
+        colIndex: 1,
+        colSpan: 1,
+        rowSpan: 1,
+        vMerge: null,
+        borders: null,
+        fill: null,
+        blocks: createColumnCellBlocks(
+          row1Right,
+          [],
+          rightCellRules,
+          margins.left + leftColW,
+          margins.left + contentWidth,
+          addWarningRef,
+          true
+        ),
+      },
+    ],
+  ];
+
+  if (row2Left.length > 0 || row2Right.length > 0) {
+    tableRows.push([
+      {
+        colIndex: 0,
+        colSpan: 1,
+        rowSpan: 1,
+        vMerge: null,
+        borders: null,
+        fill: null,
+        blocks: createColumnCellBlocks(
+          row2Left,
+          [],
+          [],
+          margins.left,
+          margins.left + leftColW,
+          addWarningRef,
+          true
+        ),
+      },
+      {
+        colIndex: 1,
+        colSpan: 1,
+        rowSpan: 1,
+        vMerge: null,
+        borders: null,
+        fill: null,
+        blocks: createColumnCellBlocks(
+          row2Right,
+          [],
+          [],
+          margins.left + leftColW,
+          margins.left + contentWidth,
+          addWarningRef,
+          true
+        ),
+      },
+    ]);
+  }
+
+  const usedText = new Set();
+  const selectedSet = new Set([...leftTopItems, ...rightTopItems]);
+  remainingTextIndices.forEach((idx) => {
+    if (selectedSet.has(textItems[idx])) usedText.add(idx);
+  });
+
+  return {
+    block: {
+      type: 'table',
+      y: bandTop,
+      bottomY: bandBottom,
+      x: margins.left,
+      widthPt: contentWidth,
+      colWidthsPt: [leftColW, rightColW],
+      hasBorders: false,
+      isDecree30Block: true,
+      rows: tableRows,
+      warningId: null,
+    },
+    usedText,
+    usedRules,
+  };
 }
 
-function detectBorderlessColumnTables(lines, margins, addWarning, addWarningRef) {
-  // Detect >=3 consecutive lines with >=2 horizontally separated columns aligned vertically
-  const splitRows = lines.map((ln) => {
-    const chunks = [];
-    let cur = [ln.items[0]];
-    for (let i = 1; i < ln.items.length; i += 1) {
-      const prev = ln.items[i - 1];
-      const item = ln.items[i];
-      const gap = item.x - (prev.x + prev.w);
-      if (gap >= 22) {
-        chunks.push(cur);
-        cur = [item];
-      } else {
-        cur.push(item);
-      }
-    }
-    chunks.push(cur);
-    return { line: ln, chunks };
+// Adobe / XY-Cut Multi-Column Partitioning for general 2-to-4 column bands (CVs, multi-signer blocks, sidebars, bilingual blocks)
+function detectMultiColumnBands(
+  page,
+  remainingTextIndices,
+  remainingImageIndices,
+  standaloneRules,
+  usedRules,
+  margins,
+  addWarningRef
+) {
+  const { textItems, images } = page;
+  const contentWidth = margins.contentWidth;
+  const availItems = remainingTextIndices.map((idx) => textItems[idx]);
+  const lines = groupItemsIntoLines(availItems);
+  if (!lines.length) {
+    return { blocks: [], usedText: new Set(), usedImages: new Set() };
+  }
+
+  // Classify each line by its horizontal clusters (gutter >= 22pt)
+  const lineInfos = lines.map((ln) => {
+    const clusters = splitLineClusters(ln, 22);
+    return { line: ln, clusters };
   });
 
   const blocks = [];
-  const usedLineSet = new Set();
+  const usedText = new Set();
+  const usedImages = new Set();
+  const itemToIdx = new Map();
+  remainingTextIndices.forEach((idx) => itemToIdx.set(textItems[idx], idx));
 
+  // Partition into contiguous multi-column bands vs single-column lines
   let i = 0;
-  while (i < splitRows.length) {
-    if (splitRows[i].chunks.length < 2) {
+  while (i < lineInfos.length) {
+    const info = lineInfos[i];
+    if (info.clusters.length < 2) {
       i += 1;
       continue;
     }
+
+    // Check whether this starts a genuine multi-column band (not just a single form line with a tab stop)
     let j = i + 1;
-    const baseStarts = splitRows[i].chunks.map((c) => c[0].x);
-    while (
-      j < splitRows.length &&
-      splitRows[j].chunks.length === splitRows[i].chunks.length &&
-      splitRows[j].chunks.every(
-        (c, ci) => Math.abs(c[0].x - baseStarts[ci]) <= 14
-      )
-    ) {
+    let maxK = info.clusters.length;
+    const bandClusters = [...info.clusters];
+
+    while (j < lineInfos.length) {
+      const nxt = lineInfos[j];
+      const dy = nxt.line.y - lineInfos[j - 1].line.bottomY;
+      if (dy > 95) break;
+
+      if (nxt.clusters.length >= 2) {
+        maxK = Math.max(maxK, nxt.clusters.length);
+        bandClusters.push(...nxt.clusters);
+        j += 1;
+        continue;
+      }
+
+      // Single-cluster line inside a multi-column band (e.g. shorter column wrapping down, or signer name below signing title)
+      const single = nxt.clusters[0];
+      const spansAcross = single.x2 - single.x1 > contentWidth * 0.62;
+      if (spansAcross) break;
+      bandClusters.push(single);
       j += 1;
     }
 
-    if (j - i >= 3) {
-      const group = splitRows.slice(i, j);
-      const numCols = baseStarts.length;
-      const contentWidth = margins.contentWidth;
-      const colStarts = [];
-      for (let c = 0; c < numCols; c += 1) {
-        colStarts.push(
-          Math.min(...group.map((g) => g.chunks[c][0].x))
-        );
+    const bandLineCount = j - i;
+    const yStart = lineInfos[i].line.y - 4;
+    const yEnd = lineInfos[j - 1].line.bottomY + 4;
+
+    // Collect images inside or immediately below this band (e.g. signature / red stamp inside signer column)
+    const bandImages = [];
+    for (const iidx of remainingImageIndices) {
+      if (usedImages.has(iidx)) continue;
+      const im = images[iidx];
+      if (im.y + im.h >= yStart - 6 && im.y <= yEnd + 45) {
+        bandImages.push({ iidx, im });
       }
-      const colWidthsPt = [];
-      for (let c = 0; c < numCols; c += 1) {
-        const nextX =
-          c < numCols - 1 ? colStarts[c + 1] : margins.left + contentWidth;
-        colWidthsPt.push(
-          Number(Math.max(40, nextX - (c === 0 ? margins.left : colStarts[c])).toFixed(1))
-        );
+    }
+
+    const bandPlainText = lineInfos
+      .slice(i, j)
+      .map((x) => x.line.text)
+      .join(' ');
+    const isSigningOrDecreeBand =
+      /Nơi nhận|TM\.|KT\.|TL\.|TUQ\.|CHỦ TỊCH|GIÁM ĐỐC|HIỆU TRƯỞNG|NGƯỜI LẬP|KẾ TOÁN/i.test(
+        bandPlainText
+      ) || bandImages.length > 0;
+
+    // Require >= 2 rows (or signing/image band) AND clean vertical gutters splitting the band into 2..4 columns
+    if ((bandLineCount >= 2 || isSigningOrDecreeBand) && maxK <= 4) {
+      // Find vertical X-gutters (>= 14pt empty space) across all band items + bandImages
+      const bandItems = [];
+      for (let k = i; k < j; k += 1) {
+        bandItems.push(...lineInfos[k].line.items);
       }
-      const sumW = colWidthsPt.reduce((s, w) => s + w, 0);
-      if (sumW > 0) {
-        const scale = contentWidth / sumW;
-        for (let c = 0; c < numCols; c += 1) {
-          colWidthsPt[c] = Number((colWidthsPt[c] * scale).toFixed(1));
+
+      const intervals = [
+        ...bandItems.map((it) => [it.x, it.x + it.w]),
+        ...bandImages.map(({ im }) => [im.x, im.x + im.w]),
+      ].sort((a, b) => a[0] - b[0]);
+
+      const mergedX = [];
+      for (const iv of intervals) {
+        if (!mergedX.length || iv[0] > mergedX[mergedX.length - 1][1] + 14) {
+          mergedX.push([...iv]);
+        } else {
+          mergedX[mergedX.length - 1][1] = Math.max(mergedX[mergedX.length - 1][1], iv[1]);
         }
       }
 
-      const tblY1 = group[0].line.y;
-      const tblY2 = group[group.length - 1].line.bottomY;
-      const warningId = addWarning({
-        pageNumber: margins.pageNumber,
-        severity: 'info',
-        kind: 'inferred-table',
-        title: 'Bảng không đường viền được suy luận từ cột chữ',
-        detail:
-          'PDF gốc không có đường kẻ khung bảng; công cụ đã suy luận thành bảng không viền dựa trên các cột chữ thẳng hàng. Hãy kiểm tra lại độ rộng cột.',
-        bbox: { x: margins.left, y: tblY1, w: contentWidth, h: tblY2 - tblY1 },
-      });
+      if (mergedX.length >= 2 && mergedX.length <= 4) {
+        const numCols = mergedX.length;
+        const boundaries = [margins.left];
+        for (let c = 0; c < numCols - 1; c += 1) {
+          boundaries.push((mergedX[c][1] + mergedX[c + 1][0]) / 2);
+        }
+        boundaries.push(margins.left + contentWidth);
 
-      const rows = group.map((g) =>
-        g.chunks.map((chunkItems, ci) => ({
-          colIndex: ci,
-          colSpan: 1,
-          rowSpan: 1,
-          vMerge: null,
-          borders: null,
-          fill: null,
-          blocks: [
-            {
-              type: 'paragraph',
-              y: g.line.y,
-              alignment: 'left',
-              leftIndentPt: 0,
-              firstLineIndentPt: 0,
-              hangingPt: 0,
-              lineSpacingMultiple: 1.15,
-              spaceBeforePt: 0,
-              spaceAfterPt: 2,
-              listKind: null,
-              runs: itemsToRuns(chunkItems, addWarningRef),
-              warningId: null,
-            },
-          ],
-        }))
-      );
+        const colWidthsPt = [];
+        for (let c = 0; c < numCols; c += 1) {
+          colWidthsPt.push(Number(Math.max(36, boundaries[c + 1] - boundaries[c]).toFixed(1)));
+        }
+        const sumW = colWidthsPt.reduce((s, w) => s + w, 0);
+        const scale = sumW > 0 ? contentWidth / sumW : 1;
+        const finalColWidths = colWidthsPt.map((w) => Number((w * scale).toFixed(1)));
 
-      for (let k = i; k < j; k += 1) usedLineSet.add(k);
-      blocks.push({
-        type: 'table',
-        y: tblY1,
-        bottomY: tblY2,
-        x: margins.left,
-        widthPt: contentWidth,
-        colWidthsPt,
-        hasBorders: false,
-        rows,
-        warningId,
-      });
-      i = j;
-    } else {
-      i += 1;
+        const colTextBuckets = Array.from({ length: numCols }, () => []);
+        const colImageBuckets = Array.from({ length: numCols }, () => []);
+        const colRuleBuckets = Array.from({ length: numCols }, () => []);
+
+        for (const it of bandItems) {
+          const cx = it.x + it.w / 2;
+          let colIdx = numCols - 1;
+          for (let c = 0; c < numCols; c += 1) {
+            if (cx <= boundaries[c + 1]) {
+              colIdx = c;
+              break;
+            }
+          }
+          colTextBuckets[colIdx].push(it);
+          const origIdx = itemToIdx.get(it);
+          if (origIdx !== undefined) usedText.add(origIdx);
+        }
+
+        let maxY = yEnd;
+        for (const { iidx, im } of bandImages) {
+          const cx = im.x + im.w / 2;
+          let colIdx = numCols - 1;
+          for (let c = 0; c < numCols; c += 1) {
+            if (cx <= boundaries[c + 1]) {
+              colIdx = c;
+              break;
+            }
+          }
+          colImageBuckets[colIdx].push(im);
+          usedImages.add(iidx);
+          maxY = Math.max(maxY, im.y + im.h);
+        }
+
+        standaloneRules.forEach((r, ridx) => {
+          if (usedRules.has(ridx)) return;
+          if (r.y >= yStart && r.y <= maxY + 8) {
+            const cx = (r.x1 + r.x2) / 2;
+            let colIdx = numCols - 1;
+            for (let c = 0; c < numCols; c += 1) {
+              if (cx <= boundaries[c + 1]) {
+                colIdx = c;
+                break;
+              }
+            }
+            colRuleBuckets[colIdx].push(r);
+            usedRules.add(ridx);
+          }
+        });
+
+        const rowCells = colTextBuckets.map((itemsInCol, ci) => {
+          const colTxt = itemsInCol.map((x) => x.text).join(' ');
+          const looksCenteredSig =
+            (isSigningOrDecreeBand && !/Nơi nhận|^-/i.test(colTxt.trim()) && ci > 0) ||
+            (numCols >= 3 && isSigningOrDecreeBand);
+          return {
+            colIndex: ci,
+            colSpan: 1,
+            rowSpan: 1,
+            vMerge: null,
+            borders: null,
+            fill: null,
+            blocks: createColumnCellBlocks(
+              itemsInCol,
+              colImageBuckets[ci],
+              colRuleBuckets[ci],
+              boundaries[ci],
+              boundaries[ci + 1],
+              addWarningRef,
+              looksCenteredSig
+            ),
+          };
+        });
+
+        blocks.push({
+          type: 'table',
+          y: yStart,
+          bottomY: maxY,
+          x: margins.left,
+          widthPt: contentWidth,
+          colWidthsPt: finalColWidths,
+          hasBorders: false,
+          isDecree30Block: true,
+          rows: [rowCells],
+          warningId: null,
+        });
+
+        i = j;
+        continue;
+      }
     }
+
+    i += 1;
   }
 
-  return { tableBlocks: blocks, usedLineSet, splitRows };
+  return { blocks, usedText, usedImages };
 }
 
 export function reconstructDocument(analyzed) {
@@ -3662,7 +4274,6 @@ export function reconstructDocument(analyzed) {
     return id;
   };
 
-  // Detect repeated headers/footers across pages
   const pageCount = analyzed.pages.length;
   const headerTexts = new Map();
   const footerTexts = new Map();
@@ -3692,6 +4303,8 @@ export function reconstructDocument(analyzed) {
 
   for (const page of analyzed.pages) {
     const { pageNumber, widthPt, heightPt, orientation } = page;
+    const hSegments = mergeCollinearSegments(page.hSegments, true);
+    const vSegments = mergeCollinearSegments(page.vSegments, false);
 
     if (page.isScannedPage) {
       ocrPages += 1;
@@ -3711,9 +4324,9 @@ export function reconstructDocument(analyzed) {
         pageNumber,
         severity: 'info',
         kind: 'font-substitution',
-        title: `Phông chữ gốc không có trên hệ thống (${page.substitutedFonts.slice(0, 3).join(', ')})`,
+        title: `Phông chữ gốc đặc thù (${page.substitutedFonts.slice(0, 3).join(', ')})`,
         detail:
-          'PDF dùng phông nhúng riêng; đã ánh xạ sang phông chuẩn (Times New Roman / Arial) để tránh vỡ dấu tiếng Việt khi mở bằng Word.',
+          'PDF dùng phông chữ riêng không cài sẵn trong hệ điều hành; đã ánh xạ sang phông Word chuẩn (Times New Roman / Arial) để giữ đúng dấu tiếng Việt.',
         bbox: null,
       });
     }
@@ -3756,7 +4369,6 @@ export function reconstructDocument(analyzed) {
     const consumedImageSet = new Set();
     const consumedHSegs = new Set();
 
-    // Separate header and footer items
     const pageHeaderItems = [];
     const pageFooterItems = [];
     page.textItems.forEach((it, idx) => {
@@ -3794,7 +4406,12 @@ export function reconstructDocument(analyzed) {
     if (!docHeader && pageHeaderItems.length > 0) {
       docHeader = {
         text: pageHeaderItems.map((i) => i.text).join(' ').trim(),
-        alignment: pageHeaderItems[0].x > widthPt * 0.55 ? 'right' : pageHeaderItems[0].x > widthPt * 0.3 ? 'center' : 'left',
+        alignment:
+          pageHeaderItems[0].x > widthPt * 0.55
+            ? 'right'
+            : pageHeaderItems[0].x > widthPt * 0.3
+            ? 'center'
+            : 'left',
         fontSize: pageHeaderItems[0].fontSize,
         italic: pageHeaderItems[0].italic,
       };
@@ -3818,7 +4435,6 @@ export function reconstructDocument(analyzed) {
       };
     }
 
-    // Annotate non-editable images / vector signatures / red seals
     for (const im of page.images) {
       totalImages += 1;
       if (im.kind === 'vector-graphic' || im.isSignatureOrSeal) {
@@ -3826,53 +4442,46 @@ export function reconstructDocument(analyzed) {
           pageNumber,
           severity: 'warn',
           kind: 'vector-graphic',
-          title: im.hasRedSeal || im.hasBlueInk
-            ? 'Chữ ký tay / Con dấu đỏ (đồ họa vector)'
-            : 'Hình vẽ vector / Biểu tượng không phải chữ',
+          title:
+            im.hasRedSeal || im.hasBlueInk
+              ? 'Chữ ký tay / Con dấu đỏ (đồ họa vector)'
+              : 'Hình vẽ vector / Biểu tượng không phải chữ',
           detail:
-            'Thành phần này được vẽ bằng nét vector trong PDF (chữ ký, con dấu hoặc hình vẽ), không phải văn bản để sửa chữ. Đã chụp thành ảnh PNG giữ nguyên vị trí trong Word.',
-          bbox: { x: im.x, y: im.y, w: im.w, h: im.h },
-        });
-      } else {
-        im.warningId = addWarning({
-          pageNumber,
-          severity: 'info',
-          kind: 'raster-image',
-          title: 'Hình ảnh nhúng trong PDF',
-          detail:
-            'Hình ảnh được giữ nguyên vị trí và kích thước trong Word; phần chữ nằm bên trong ảnh (nếu có) không sửa trực tiếp được.',
+            'Thành phần này được vẽ bằng nét vector trong PDF (chữ ký, con dấu hoặc biểu tượng), không phải văn bản để sửa chữ. Đã chụp thành ảnh PNG giữ nguyên vị trí trong Word.',
           bbox: { x: im.x, y: im.y, w: im.w, h: im.h },
         });
       }
     }
 
-    // Infer margins from body content
     const bodyTextForMargin = page.textItems.filter((_, idx) => !consumedTextSet.has(idx));
     const minContentX = bodyTextForMargin.length
-      ? Math.min(...bodyTextForMargin.map((i) => i.x))
+      ? minVal(bodyTextForMargin.map((i) => i.x))
       : 85;
     const maxContentRight = bodyTextForMargin.length
-      ? Math.max(...bodyTextForMargin.map((i) => i.x + i.w))
+      ? maxVal(bodyTextForMargin.map((i) => i.x + i.w))
       : widthPt - 43;
     const minContentY = bodyTextForMargin.length
-      ? Math.min(...bodyTextForMargin.map((i) => i.y))
+      ? minVal(bodyTextForMargin.map((i) => i.y))
       : 57;
     const maxContentBottom = bodyTextForMargin.length
-      ? Math.max(...bodyTextForMargin.map((i) => i.y + i.h))
+      ? maxVal(bodyTextForMargin.map((i) => i.y + i.h))
       : heightPt - 57;
 
     const margins = {
       pageNumber,
-      left: Number(clamp(minContentX, 28, 102).toFixed(1)),
-      right: Number(clamp(widthPt - maxContentRight, 28, 96).toFixed(1)),
-      top: Number(clamp(minContentY, 32, 86).toFixed(1)),
-      bottom: Number(clamp(heightPt - maxContentBottom, 34, 86).toFixed(1)),
+      left: Number(clamp(minContentX, 24, 102).toFixed(1)),
+      right: Number(clamp(widthPt - maxContentRight, 24, 96).toFixed(1)),
+      top: Number(clamp(minContentY, 28, 86).toFixed(1)),
+      bottom: Number(clamp(heightPt - maxContentBottom, 28, 86).toFixed(1)),
     };
     margins.contentWidth = Number((widthPt - margins.left - margins.right).toFixed(1));
 
-    // 1. Detect Vector Grid Tables
+    // 1. Vector grid tables (with merged cells)
     const vectorTables = detectVectorTables(
       page,
+      hSegments,
+      vSegments,
+      margins,
       consumedTextSet,
       consumedImageSet,
       consumedHSegs,
@@ -3880,14 +4489,25 @@ export function reconstructDocument(analyzed) {
     );
     totalTables += vectorTables.length;
 
-    // 2. Classify remaining horizontal lines as inline underline vs decorative short rules
+    // 2. Horizontal-rule-only tables
+    const hRuleTables = detectHorizontalRuleTables(
+      page,
+      hSegments,
+      margins,
+      consumedTextSet,
+      consumedImageSet,
+      consumedHSegs,
+      addWarning
+    );
+    totalTables += hRuleTables.length;
+
+    // 3. Classify remaining horizontal segments as inline underline vs decorative short rules
     const standaloneRules = [];
-    page.hSegments.forEach((seg, sIdx) => {
+    hSegments.forEach((seg, sIdx) => {
       if (consumedHSegs.has(sIdx)) return;
       const len = seg.x2 - seg.x1;
-      if (len < 22 || len > margins.contentWidth + 20) return;
+      if (len < 20 || len > margins.contentWidth + 24) return;
 
-      // Check if it sits right beneath a body line that is NOT inside the Decree 30 top header or centered title
       const midSegX = (seg.x1 + seg.x2) / 2;
       const inDecreeHeaderZone = pageNumber === 1 && seg.y < heightPt * 0.34;
       const isCenteredRule =
@@ -3917,6 +4537,7 @@ export function reconstructDocument(analyzed) {
         standaloneRules.push({
           type: 'short-rule',
           y: seg.y,
+          bottomY: seg.y + 2,
           x1: seg.x1,
           x2: seg.x2,
           colLeft: margins.left,
@@ -3928,7 +4549,28 @@ export function reconstructDocument(analyzed) {
       }
     });
 
-    // 3. Detect Nghị định 30 two-column header & signature/Nơi nhận blocks
+    // 4. Decree 30 two-column header on page 1
+    const usedRules = new Set();
+    const remAfterTables = [];
+    page.textItems.forEach((_, idx) => {
+      if (!consumedTextSet.has(idx)) remAfterTables.push(idx);
+    });
+    const d30Header = detectDecree30HeaderBlock(
+      page,
+      remAfterTables,
+      standaloneRules,
+      margins,
+      addWarningRef
+    );
+    const headerBlocks = [];
+    if (d30Header) {
+      d30Header.usedText.forEach((idx) => consumedTextSet.add(idx));
+      d30Header.usedRules.forEach((ridx) => usedRules.add(ridx));
+      headerBlocks.push(d30Header.block);
+      totalTables += 1;
+    }
+
+    // 5. General XY-Cut multi-column band detection (handles 2-4 col signatures, CVs, bilingual blocks)
     const remainingTextIndices = [];
     page.textItems.forEach((_, idx) => {
       if (!consumedTextSet.has(idx)) remainingTextIndices.push(idx);
@@ -3938,38 +4580,30 @@ export function reconstructDocument(analyzed) {
       if (!consumedImageSet.has(idx)) remainingImageIndices.push(idx);
     });
 
-    const d30 = detectDecree30Blocks(
+    const multiCol = detectMultiColumnBands(
       page,
       remainingTextIndices,
       remainingImageIndices,
       standaloneRules,
+      usedRules,
       margins,
       addWarningRef
     );
-    d30.usedText.forEach((idx) => consumedTextSet.add(idx));
-    d30.usedImages.forEach((idx) => consumedImageSet.add(idx));
-    totalTables += d30.blocks.length;
+    multiCol.usedText.forEach((idx) => consumedTextSet.add(idx));
+    multiCol.usedImages.forEach((idx) => consumedImageSet.add(idx));
+    totalTables += multiCol.blocks.length;
 
-    const bodyRules = standaloneRules.filter((_, ridx) => !d30.usedRules.has(ridx));
+    const bodyRules = standaloneRules.filter((_, ridx) => !usedRules.has(ridx));
 
-    // 4. Remaining body text -> lines -> borderless tables -> flowing paragraphs
+    // 6. Remaining body text -> lines -> flowing paragraphs & tab-stop lines
     const bodyTextItems = page.textItems.filter((_, idx) => !consumedTextSet.has(idx));
     const bodyLines = groupItemsIntoLines(bodyTextItems);
-    const colTableResult = detectBorderlessColumnTables(
-      bodyLines,
-      margins,
-      addWarning,
-      addWarningRef
-    );
-    totalTables += colTableResult.tableBlocks.length;
-
-    const paraLines = bodyLines.filter((_, lidx) => !colTableResult.usedLineSet.has(lidx));
     const paragraphBlocks = buildParagraphsFromLines(
-      paraLines,
+      bodyLines,
       margins.left,
       margins.left + margins.contentWidth,
       addWarningRef,
-      { defaultSpaceAfterPt: 4 }
+      { defaultSpaceAfterPt: 0 }
     );
 
     const imageBlocks = [];
@@ -3986,6 +4620,7 @@ export function reconstructDocument(analyzed) {
       imageBlocks.push({
         type: 'image',
         y: im.y,
+        bottomY: im.y + im.h,
         image: im,
         alignment,
         warningId: im.warningId || null,
@@ -3993,13 +4628,25 @@ export function reconstructDocument(analyzed) {
     });
 
     const pageBlocks = [
-      ...d30.blocks,
+      ...headerBlocks,
       ...vectorTables,
-      ...colTableResult.tableBlocks,
+      ...hRuleTables,
+      ...multiCol.blocks,
       ...paragraphBlocks,
       ...bodyRules,
       ...imageBlocks,
     ].sort((a, b) => a.y - b.y);
+
+    // Compute accurate PDF-measured vertical gap between consecutive top-level blocks
+    for (let bi = 1; bi < pageBlocks.length; bi += 1) {
+      const prevB = pageBlocks[bi - 1];
+      const curB = pageBlocks[bi];
+      if (curB.type === 'paragraph') {
+        const prevBottom = prevB.bottomY || prevB.y;
+        const gap = curB.y - prevBottom;
+        curB.spaceBeforePt = clamp(Math.round(gap * 0.7), 0, 36);
+      }
+    }
 
     docPages.push({
       pageNumber,
@@ -4034,19 +4681,22 @@ import * as fflate from 'https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.j
 
 const PT_TO_TWIP = 20;
 const PT_TO_EMU = 12700;
+const MAX_WORD_PAGE_PT = 1584; // Word 22-inch maximum page dimension
 
 function ptToTwips(pt) {
-  return Math.max(0, Math.round((pt || 0) * PT_TO_TWIP));
+  return Math.max(0, Math.min(31680, Math.round((pt || 0) * PT_TO_TWIP)));
 }
 
 function ptToEmu(pt) {
-  return Math.max(12700, Math.round((pt || 10) * PT_TO_EMU));
+  const clamped = Math.max(1, Math.min(1400, pt || 10));
+  return Math.round(clamped * PT_TO_EMU);
 }
 
 function escapeXml(str) {
   if (str == null) return '';
   return String(str)
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -4060,6 +4710,9 @@ function normalizeHexColor(hex, fallback = '000000') {
 }
 
 function buildRunXml(run, highlightIssues) {
+  if (run.type === 'tab') {
+    return '<w:r><w:tab/></w:r>';
+  }
   const font = escapeXml(run.fontFamily || 'Times New Roman');
   const szHalfPt = Math.max(10, Math.round((run.fontSize || 13) * 2));
   const color = normalizeHexColor(run.color, '000000');
@@ -4077,20 +4730,6 @@ function buildRunXml(run, highlightIssues) {
 
   const text = escapeXml(run.text || '');
   return `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
-}
-
-function buildDiagnosticBadgeRunXml(labelText) {
-  const safe = escapeXml(` [${labelText}]`);
-  return (
-    `<w:r><w:rPr>` +
-    `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>` +
-    `<w:b/>` +
-    `<w:color w:val="92400E"/>` +
-    `<w:sz w:val="18"/><w:szCs w:val="18"/>` +
-    `<w:highlight w:val="yellow"/>` +
-    `<w:lang w:val="vi-VN"/>` +
-    `</w:rPr><w:t xml:space="preserve">${safe}</w:t></w:r>`
-  );
 }
 
 function buildCommentAnchorPair(commentId, innerXml) {
@@ -4142,7 +4781,7 @@ function buildShortRuleXml(rule) {
   return (
     `<w:p><w:pPr>` +
     `<w:pBdr><w:bottom w:val="single" w:sz="${sz}" w:space="1" w:color="${color}"/></w:pBdr>` +
-    `<w:spacing w:before="20" w:after="60" w:line="40" w:lineRule="exact"/>` +
+    `<w:spacing w:before="20" w:after="40" w:line="40" w:lineRule="exact"/>` +
     `<w:ind w:left="${ptToTwips(leftInd)}" w:right="${ptToTwips(rightInd)}"/>` +
     `</w:pPr></w:p>`
   );
@@ -4154,17 +4793,13 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     warningsById.set(w.id, w);
   }
 
+  // Always allocate a unique comment ID per anchor (Word Desktop rejects duplicate commentRangeStart IDs)
   const usedComments = [];
-  const warningToCommentId = new Map();
-  const ensureCommentId = (warningId) => {
+  const allocateCommentId = (warningId) => {
     if (!highlightIssues || !warningId) return null;
-    if (warningToCommentId.has(warningId)) {
-      return warningToCommentId.get(warningId);
-    }
     const w = warningsById.get(warningId);
     if (!w) return null;
     const cid = usedComments.length + 1;
-    warningToCommentId.set(warningId, cid);
     usedComments.push({
       id: cid,
       text: `[Trang ${w.pageNumber}] ${w.title}: ${w.detail}`,
@@ -4172,7 +4807,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     return cid;
   };
 
-  const mediaFiles = []; // { fileName, rId, bytes }
+  const mediaFiles = [];
   let docPrCounter = 1;
   const registerImage = (bytes) => {
     const idx = mediaFiles.length + 1;
@@ -4190,20 +4825,13 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     if (block.type === 'image') {
       const { rId, docPrId } = registerImage(block.image.bytes);
       const jc = block.alignment === 'right' ? 'right' : block.alignment === 'left' ? 'left' : 'center';
-      const commentId = ensureCommentId(block.warningId);
+      const commentId = allocateCommentId(block.warningId);
       let inner = buildImageDrawingXml(rId, docPrId, block.image);
-      if (highlightIssues && block.warningId) {
-        const w = warningsById.get(block.warningId);
-        const badgeText = w?.kind === 'vector-graphic'
-          ? 'Cần kiểm tra: Chữ ký/con dấu dạng ảnh (không sửa nét vẽ)'
-          : 'Cần kiểm tra: Hình ảnh nhúng';
-        inner += buildDiagnosticBadgeRunXml(badgeText);
-      }
       if (commentId) {
         inner = buildCommentAnchorPair(commentId, inner);
       }
       return (
-        `<w:p><w:pPr><w:spacing w:before="40" w:after="60"/><w:jc w:val="${jc}"/></w:pPr>` +
+        `<w:p><w:pPr><w:spacing w:before="20" w:after="40"/><w:jc w:val="${jc}"/></w:pPr>` +
         `${inner}</w:p>`
       );
     }
@@ -4213,6 +4841,11 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       if (block.listKind === 'bullet') {
         pPr += '<w:pStyle w:val="ListParagraph"/>';
         pPr += '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+      }
+      if (block.tabStopsPt && block.tabStopsPt.length > 0) {
+        pPr += `<w:tabs>${block.tabStopsPt
+          .map((pos) => `<w:tab w:val="left" w:pos="${ptToTwips(pos)}"/>`)
+          .join('')}</w:tabs>`;
       }
       const lineVal = Math.max(240, Math.round((block.lineSpacingMultiple || 1.15) * 240));
       pPr += `<w:spacing w:before="${ptToTwips(block.spaceBeforePt)}" w:after="${ptToTwips(block.spaceAfterPt)}" w:line="${lineVal}" w:lineRule="auto"/>`;
@@ -4236,8 +4869,8 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       let runsXml = (block.runs || [])
         .map((r) => buildRunXml(r, highlightIssues))
         .join('');
-      const commentId = ensureCommentId(block.warningId);
-      if (commentId) {
+      const commentId = allocateCommentId(block.warningId);
+      if (commentId && runsXml) {
         runsXml = buildCommentAnchorPair(commentId, runsXml);
       }
 
@@ -4245,8 +4878,10 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     }
 
     if (block.type === 'table') {
+      const colWidths = block.colWidthsPt || [];
+      const numCols = colWidths.length || 1;
       const totalWidthTw = ptToTwips(block.widthPt);
-      const gridColsXml = (block.colWidthsPt || [])
+      const gridColsXml = colWidths
         .map((w) => `<w:gridCol w:w="${ptToTwips(w)}"/>`)
         .join('');
 
@@ -4264,32 +4899,59 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       } else {
         tblBordersXml =
           `<w:tblBorders>` +
-          `<w:top w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:left w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:bottom w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:right w:val="single" w:sz="6" w:space="0" w:color="334155"/>` +
-          `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="475569"/>` +
-          `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="475569"/>` +
+          `<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
+          `<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>` +
           `</w:tblBorders>`;
       }
 
-      const cellPad = block.isDecree30Block ? '60' : '80';
+      const minColW = colWidths.length ? Math.min(...colWidths) : 80;
+      const cellPadLR = minColW < 55 ? '40' : block.isDecree30Block ? '50' : '70';
       const tblPr =
         `<w:tblPr>` +
         `<w:tblW w:w="${totalWidthTw}" w:type="dxa"/>` +
         `<w:jc w:val="center"/>` +
         tblBordersXml +
         `<w:tblLayout w:type="fixed"/>` +
-        `<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="${cellPad}" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="${cellPad}" w:type="dxa"/></w:tblCellMar>` +
+        `<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
         `</w:tblPr>`;
+
+      const tableCommentId = allocateCommentId(block.warningId);
+      let tableCommentAttached = false;
 
       const rowsXml = (block.rows || [])
         .map((row) => {
-          const cellsXml = row
+          // Enforce strict sum(gridSpan) === numCols invariant for Word Desktop compatibility
+          let spanSum = 0;
+          const safeCells = [];
+          for (const cell of row) {
+            const cSpan = Math.max(1, cell.colSpan || 1);
+            if (spanSum + cSpan <= numCols) {
+              safeCells.push(cell);
+              spanSum += cSpan;
+            }
+          }
+          while (spanSum < numCols) {
+            safeCells.push({
+              colIndex: spanSum,
+              colSpan: 1,
+              rowSpan: 1,
+              vMerge: null,
+              borders: null,
+              fill: null,
+              blocks: [],
+            });
+            spanSum += 1;
+          }
+
+          const cellsXml = safeCells
             .map((cell) => {
               let spanWidthPt = 0;
               for (let k = 0; k < (cell.colSpan || 1); k += 1) {
-                spanWidthPt += (block.colWidthsPt || [])[cell.colIndex + k] || 80;
+                spanWidthPt += colWidths[cell.colIndex + k] || 80;
               }
               let tcPr = `<w:tcW w:w="${ptToTwips(spanWidthPt)}" w:type="dxa"/>`;
               if ((cell.colSpan || 1) > 1) {
@@ -4322,41 +4984,42 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
                 tcPr += '<w:vAlign w:val="center"/>';
               }
 
-              const innerBlocksXml = (cell.blocks || []).map(renderBlock).join('');
-              const safeContent = innerBlocksXml || '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
-              return `<w:tc><w:tcPr>${tcPr}</w:tcPr>${safeContent}</w:tc>`;
+              let innerBlocksXml = (cell.blocks || []).map(renderBlock).join('');
+              if (!innerBlocksXml) {
+                innerBlocksXml = '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
+              }
+              if (tableCommentId && !tableCommentAttached) {
+                tableCommentAttached = true;
+                innerBlocksXml = innerBlocksXml.replace(
+                  /<\/w:p>$/,
+                  `<w:commentRangeStart w:id="${tableCommentId}"/><w:commentRangeEnd w:id="${tableCommentId}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="${tableCommentId}"/></w:r></w:p>`
+                );
+              }
+              return `<w:tc><w:tcPr>${tcPr}</w:tcPr>${innerBlocksXml}</w:tc>`;
             })
             .join('');
           return `<w:tr>${cellsXml}</w:tr>`;
         })
         .join('');
 
-      let out = `<w:tbl>${tblPr}<w:tblGrid>${gridColsXml}</w:tblGrid>${rowsXml}</w:tbl>`;
-      if (highlightIssues && block.warningId) {
-        const cid = ensureCommentId(block.warningId);
-        const w = warningsById.get(block.warningId);
-        const label = w?.title || 'Bảng cần kiểm tra lại cấu trúc';
-        let notePara = buildDiagnosticBadgeRunXml(label);
-        if (cid) notePara = buildCommentAnchorPair(cid, notePara);
-        out += `<w:p><w:pPr><w:spacing w:before="20" w:after="60"/></w:pPr>${notePara}</w:p>`;
-      }
-      return out;
+      return `<w:tbl>${tblPr}<w:tblGrid>${gridColsXml}</w:tblGrid>${rowsXml}</w:tbl>`;
     }
 
     return '';
   };
 
-  // Build header & footer parts if present
   const hasHeader = Boolean(docModel.header && docModel.header.text);
   const hasFooter = Boolean(docModel.footer);
 
-  // Build document body across pages
   const bodyChunks = [];
   const pages = docModel.pages || [];
 
   const buildSectPr = (page, includeHeaderFooterRefs, isLastSection) => {
     const orientAttr = page.orientation === 'landscape' ? ' w:orient="landscape"' : '';
     const m = page.margins || { top: 57, bottom: 57, left: 85, right: 43 };
+    const maxDim = Math.max(page.widthPt || 595, page.heightPt || 842);
+    const scale = maxDim > MAX_WORD_PAGE_PT ? MAX_WORD_PAGE_PT / maxDim : 1;
+
     let xml = '<w:sectPr>';
     if (includeHeaderFooterRefs) {
       if (hasHeader) xml += '<w:headerReference w:type="default" r:id="rIdHdr1"/>';
@@ -4365,8 +5028,8 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     if (!isLastSection) {
       xml += '<w:type w:val="nextPage"/>';
     }
-    xml += `<w:pgSz w:w="${ptToTwips(page.widthPt)}" w:h="${ptToTwips(page.heightPt)}"${orientAttr}/>`;
-    xml += `<w:pgMar w:top="${ptToTwips(m.top)}" w:right="${ptToTwips(m.right)}" w:bottom="${ptToTwips(m.bottom)}" w:left="${ptToTwips(m.left)}" w:header="450" w:footer="450" w:gutter="0"/>`;
+    xml += `<w:pgSz w:w="${ptToTwips(page.widthPt * scale)}" w:h="${ptToTwips(page.heightPt * scale)}"${orientAttr}/>`;
+    xml += `<w:pgMar w:top="${ptToTwips(m.top * scale)}" w:right="${ptToTwips(m.right * scale)}" w:bottom="${ptToTwips(m.bottom * scale)}" w:left="${ptToTwips(m.left * scale)}" w:header="450" w:footer="450" w:gutter="0"/>`;
     xml += '</w:sectPr>';
     return xml;
   };
@@ -4409,7 +5072,6 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
     `<w:body>${bodyChunks.join('')}${finalSectPr}</w:body></w:document>`;
 
-  // Relationships
   const docRels = [
     {
       id: 'rIdStyles',
@@ -4515,7 +5177,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
-    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
+    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
     `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>` +
     `</Relationships>`;
 
@@ -4534,7 +5196,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
   const appXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">` +
-    `<Application>PDF sang Word Client OOXML</Application>` +
+    `<Application>PDF sang Word v2.0 OOXML</Application>` +
     `</Properties>`;
 
   const stylesXml =
@@ -4543,7 +5205,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
     `<w:docDefaults><w:rPrDefault><w:rPr>` +
     `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>` +
     `<w:sz w:val="26"/><w:szCs w:val="26"/><w:lang w:val="vi-VN"/>` +
-    `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+    `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
     `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>` +
     `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>` +
     `<w:style w:type="paragraph" w:styleId="CommentText"><w:name w:val="annotation text"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>` +
@@ -5037,7 +5699,7 @@ export async function createSampleAdministrativePdf() {
 - **Kho lưu trữ GitHub công khai:** <https://github.com/thucnguyen1221-glitch/cong-cu-chuyen-pdf-sang-word>
 - **Bản chạy trực tuyến (GitHub Pages):** <https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/>
 
-Ứng dụng web tiếng Việt chạy hoàn toàn trên trình duyệt (HTML, CSS, JavaScript ES Modules qua CDN jsDelivr, không cần bước build) để chuyển tệp `.pdf` sang `.docx` chuẩn OOXML, hỗ trợ thể thức văn bản hành chính Việt Nam theo **Nghị định 30/2020/NĐ-CP**, đồng thời **tô sáng (highlight) và gắn chú thích rõ ràng** những vùng không thể tái tạo hoặc chỉnh sửa trực tiếp (chữ ký tay/con dấu vector, trang scan OCR, lỗi bảng mã phông, bảng không viền suy luận...).
+Ứng dụng web tiếng Việt phiên bản **v2.0** chạy hoàn toàn trên trình duyệt (HTML, CSS, JavaScript ES Modules qua CDN jsDelivr, không cần bước build) để chuyển tệp `.pdf` sang `.docx` chuẩn OOXML với kiến trúc phân tích bố cục đa tầng tương tự `pdf2docx` / Adobe (phân vùng đa cột XY-Cut, điểm dừng Tab nội dòng, ghép nét bảng đứt đoạn, nhận diện bảng chỉ có đường ngang, khử trùng chữ giả đậm faux-bold, chuyển đổi TCVN3/VNI sang Unicode NFC, và hỗ trợ thể thức văn bản hành chính Việt Nam theo **Nghị định 30/2020/NĐ-CP**), đồng thời **tô sáng (highlight) và gắn chú thích rõ ràng** những vùng không thể tái tạo hoặc chỉnh sửa trực tiếp.
 
 ## 1. Cách chạy trên máy cá nhân
 
