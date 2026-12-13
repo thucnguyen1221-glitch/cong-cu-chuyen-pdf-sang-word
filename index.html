@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chuyển PDF sang Word – giữ nguyên định dạng</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="header-title-wrap">
+        <div class="brand-badge">OOXML • Nghị định 30/2020/NĐ-CP</div>
+        <h1>Chuyển PDF sang Word – giữ nguyên định dạng</h1>
+        <p class="subtitle">
+          Tái tạo văn bản hành chính Việt Nam thành tệp <code>.docx</code> chỉnh sửa được:
+          khối quốc hiệu, bảng gộp ô, danh sách, ảnh, chữ ký và tự động tô sáng vùng cần kiểm tra.
+        </p>
+      </div>
+      <div class="privacy-pill" title="Toàn bộ quá trình đọc PDF và tạo tệp Word diễn ra ngay trên trình duyệt của bạn">
+        <span class="dot-online" aria-hidden="true"></span>
+        Xử lý 100% trong trình duyệt – Không gửi tệp đi đâu
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Upload Card -->
+    <section class="card upload-card" aria-labelledby="upload-heading">
+      <h2 id="upload-heading" class="sr-only">Tải lên tệp PDF</h2>
+
+      <div
+        id="drop-zone"
+        class="drop-zone"
+        tabindex="0"
+        role="button"
+        aria-label="Kéo thả tệp PDF vào đây hoặc nhấn để chọn tệp, tối đa 50 MB"
+      >
+        <div class="drop-icon" aria-hidden="true">
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <path d="M12 18v-6"></path>
+            <path d="m9 15 3-3 3 3"></path>
+          </svg>
+        </div>
+        <div class="drop-text">
+          <strong>Kéo thả tệp PDF vào đây</strong>
+          <span>Hỗ trợ văn bản PDF và bản scan tiếng Việt (tối đa 50 MB)</span>
+        </div>
+
+        <div class="upload-actions">
+          <button type="button" id="btn-choose-file" class="btn btn-primary">
+            Chọn tệp PDF
+          </button>
+          <button type="button" id="btn-sample" class="btn btn-secondary">
+            Thử với tệp mẫu
+          </button>
+        </div>
+        <input id="file-input" type="file" accept="application/pdf,.pdf" hidden />
+      </div>
+
+      <div id="error-banner" class="alert alert-error hidden" role="alert"></div>
+    </section>
+
+    <!-- Progress Card -->
+    <section id="progress-panel" class="card progress-card hidden" aria-live="polite">
+      <div class="progress-header">
+        <span id="progress-label" class="progress-label">Đang chuẩn bị...</span>
+        <span id="progress-percent" class="progress-percent">0%</span>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+        <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+      </div>
+      <p id="progress-detail" class="progress-detail">Đang khởi tạo trình phân tích PDF...</p>
+    </section>
+
+    <!-- Result Toolbar -->
+    <section id="result-panel" class="card result-card hidden">
+      <div class="result-top">
+        <div class="file-meta">
+          <div class="file-name-row">
+            <span class="badge badge-success">Hoàn tất</span>
+            <h2 id="result-filename" class="result-filename">van-ban.docx</h2>
+          </div>
+          <div id="result-stats" class="stats-row"></div>
+        </div>
+
+        <div class="download-actions">
+          <button type="button" id="btn-download-main" class="btn btn-primary">
+            Tải tệp Word
+          </button>
+          <button type="button" id="btn-download-clean" class="btn btn-outline">
+            Tải bản sạch (không tô sáng)
+          </button>
+        </div>
+      </div>
+
+      <div class="highlight-controls">
+        <label class="checkbox-label">
+          <input type="checkbox" id="toggle-docx-highlight" checked />
+          <span>
+            <strong>Tô sáng (highlight vàng) &amp; gắn chú thích trong tệp Word</strong>
+            những chỗ không tái tạo hoặc không chỉnh sửa trực tiếp được
+          </span>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="toggle-preview-highlight" checked />
+          <span>Hiện khung tô sáng cảnh báo trên bản xem trước</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Warnings Panel -->
+    <section id="warnings-panel" class="card warnings-card hidden" aria-labelledby="warnings-heading">
+      <div class="section-heading-row">
+        <div>
+          <h2 id="warnings-heading">Danh sách cảnh báo &amp; chỗ cần kiểm tra</h2>
+          <p class="section-sub">
+            Bấm vào từng mục để phóng tới vị trí tương ứng trên bản PDF gốc. Các vùng này được đánh dấu vàng và gắn chú thích trong Word để bạn dễ rà soát.
+          </p>
+        </div>
+        <span id="warning-count-badge" class="badge badge-warn">0 cảnh báo</span>
+      </div>
+      <ul id="warnings-list" class="warnings-list"></ul>
+    </section>
+
+    <!-- Side-by-Side Preview -->
+    <section id="preview-section" class="card preview-card hidden" aria-labelledby="preview-heading">
+      <div class="preview-toolbar">
+        <div>
+          <h2 id="preview-heading">Xem trước đối chiếu song song</h2>
+          <p class="section-sub">So sánh từng trang PDF gốc (trái) với tệp Word <code>.docx</code> đã tạo (phải).</p>
+        </div>
+        <div class="mobile-preview-tabs" role="tablist" aria-label="Chế độ xem trước">
+          <button type="button" class="tab-btn active" data-view="both">Song song</button>
+          <button type="button" class="tab-btn" data-view="pdf">PDF gốc</button>
+          <button type="button" class="tab-btn" data-view="word">Bản Word</button>
+        </div>
+      </div>
+
+      <div id="preview-grid" class="preview-grid view-both">
+        <div class="preview-pane pane-pdf">
+          <div class="pane-header">
+            <span class="pane-title">PDF gốc &amp; vùng đánh dấu</span>
+            <span id="pdf-pane-info" class="pane-badge"></span>
+          </div>
+          <div id="pdf-preview-pages" class="pane-scroll"></div>
+        </div>
+
+        <div class="preview-pane pane-word">
+          <div class="pane-header">
+            <span class="pane-title">Bản Word (.docx) xem trước</span>
+            <span id="word-pane-info" class="pane-badge">Có thể sửa chữ</span>
+          </div>
+          <div id="word-preview-container" class="pane-scroll word-preview-host"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Technical & Method Comparison -->
+    <section class="card info-card">
+      <details>
+        <summary class="details-summary">
+          Thông tin kỹ thuật: Vì sao chọn chạy trên trình duyệt (Phương án A) &amp; khi nào cần máy chủ (Phương án B)
+        </summary>
+        <div class="details-body">
+          <div class="method-grid">
+            <div class="method-box">
+              <h3>Phương án A – Chạy 100% trong trình duyệt (Đang sử dụng)</h3>
+              <ul>
+                <li><strong>Ưu điểm:</strong> Bảo mật tuyệt đối (tệp không rời khỏi máy), không tốn chi phí máy chủ, chạy ngay trên GitHub Pages / Netlify.</li>
+                <li><strong>Công nghệ:</strong> <code>pdf.js</code> trích xuất chữ, tọa độ, màu, đường kẻ bảng và ảnh; engine bố cục dựng lại khối 2 cột Nghị định 30, bảng gộp ô và đoạn văn chảy tự nhiên; <code>fflate</code> nén chuẩn OOXML <code>.docx</code>; <code>tesseract.js</code> nhận dạng OCR tiếng Việt khi gặp trang scan.</li>
+              </ul>
+            </div>
+            <div class="method-box">
+              <h3>Phương án B – Máy chủ xử lý (<code>pdf2docx</code> / LibreOffice)</h3>
+              <ul>
+                <li><strong>Cải thiện được gì:</strong> Có quyền đọc đầy đủ bảng mã phông nhúng nội bộ (khi PDF thiếu <code>ToUnicode</code>), xử lý tốt hơn các trang dàn tạp chí nhiều cột phức tạp, hình vẽ vector chồng lớp, và OCR tốc độ cao hơn trên CPU máy chủ.</li>
+                <li><strong>Đánh đổi:</strong> Phải thông báo rõ và tải tài liệu lên máy chủ, cần cơ chế tự động xóa tệp ngay sau khi chuyển xong và duy trì hạ tầng Cloud Run / Render.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="app-footer container">
+    <p>Công cụ chuyển PDF sang Word (.docx) hỗ trợ chuẩn thể thức văn bản hành chính Việt Nam – chạy hoàn toàn phía trình duyệt.</p>
+  </footer>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
