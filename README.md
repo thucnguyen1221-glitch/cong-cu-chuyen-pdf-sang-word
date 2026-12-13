@@ -34,17 +34,18 @@ Sau đó truy cập: <http://localhost:8123>
 
 | Loại định dạng | Mức độ giữ | Cơ chế & lý do |
 | --- | --- | --- |
-| **Khổ giấy, hướng trang, lề trang, ngắt trang** | Giữ được hoàn toàn | Đọc kích thước trang PDF (pt -> twips), tự suy luận lề trang và chèn ngắt trang / `sectPr` khi đổi khổ hoặc hướng. |
+| **Khổ giấy, hướng trang, lề trang, ngắt trang** | Giữ khổ và hướng, suy luận lề | Đọc kích thước PDF và chèn ngắt trang ở vị trí tương ứng. Word có thể phát sinh trang mới nếu nội dung tràn. |
 | **Chữ tiếng Việt có dấu Unicode** | Giữ được hoàn toàn (với PDF chuẩn) / Một phần (nếu thiếu `ToUnicode`) | Chuẩn hóa Unicode NFC, ghép dấu tách rời; nếu gặp ký tự lỗi mã hóa (`\uFFFD`/PUA) sẽ **tô vàng và gắn chú thích** cảnh báo. |
 | **Phông, cỡ chữ, đậm, nghiêng, gạch chân, màu** | Giữ được một phần – rất cao | Ánh xạ về phông Word chuẩn (`Times New Roman`, `Arial`, `Calibri`, `Courier New`) khi phông gốc không cài trên máy và ghi chú danh sách phông đã thay thế. |
-| **Đoạn văn, căn lề, thụt đầu dòng và xuống dòng** | Tái tạo từ lớp chữ và tọa độ PDF | Mặc định giữ điểm xuống dòng đã nhận diện trong từng đoạn Word. Bỏ chọn **Giữ xuống dòng theo PDF** để Word tự dàn dòng. Phông thay thế, trang scan và bố cục phức tạp vẫn có thể làm thay đổi cách hiển thị. |
+| **Đoạn văn, căn lề, thụt đầu dòng và xuống dòng** | Tái tạo từ lớp chữ và tọa độ PDF | Mặc định giữ các điểm xuống dòng nhận diện được và dùng độ rộng, khoảng cách dòng đo từ PDF. Bỏ chọn **Giữ xuống dòng theo PDF** để Word tự dàn dòng. Phông thay thế, trang scan và bố cục phức tạp vẫn có thể làm thay đổi cách hiển thị. |
+| **Dòng ngày và hai khối ký của hợp đồng** | Tái tạo vị trí từ lớp chữ | Dòng địa danh, ngày tháng nhận diện được sẽ căn theo lề phải gốc. Hai nhãn đại diện nằm cùng hàng sẽ được đặt trong hai ô không viền, theo vị trí trong PDF. |
 | **Khối 2 cột Nghị định 30 (Quốc hiệu, Số/Ngày, Nơi nhận/Chữ ký)** | Giữ được hoàn toàn | Tự động nhận diện khối đối xứng đầu và cuối trang để dựng bảng 2 cột không viền; giữ nguyên đường kẻ ngắn dưới tiêu ngữ và trích yếu. |
 | **Bảng có đường kẻ khung & ô gộp (`colSpan`, `rowSpan`)** | Giữ được hoàn toàn (với đường kẻ vector chuẩn) | Phân tích giao điểm nét ngang/dọc để dựng lưới ô, `w:gridSpan` và `w:vMerge`, giữ màu nền ô và độ rộng cột. |
 | **Bảng không có đường kẻ viền** | Giữ được một phần | Suy luận từ các cột chữ thẳng hàng (`>= 3` hàng) thành bảng không viền và **đánh dấu cảnh báo** để người dùng kiểm tra độ rộng cột. |
 | **Hình ảnh nhúng** | Giữ được hoàn toàn (vị trí & kích thước) | Trích xuất PNG giữ nguyên kích thước; gắn nhãn cảnh báo rằng chữ nằm trong ảnh (nếu có) không sửa trực tiếp được. |
 | **Chữ ký tay, con dấu đỏ (nét vector)** | Giữ được một phần (dạng ảnh PNG) | Gom cụm đường cong/nét vẽ vector chữ ký & dấu đỏ thành ảnh PNG đặt đúng ô chữ ký; **tô sáng & gắn chú thích** vì không thể sửa nét vẽ trực tiếp trong Word. |
 | **Danh sách gạch đầu dòng & đánh số** | Giữ được hoàn toàn / Một phần | Gạch đầu dòng chuẩn chuyển thành `<w:numPr>` của Word; danh sách đánh số (`1.`, `a)`) giữ nguyên ký hiệu với thụt lề treo để tránh Word tự nhảy lại số sai thứ tự. |
-| **Đầu trang, chân trang, số trang** | Giữ được một phần – cao | Tách header/footer lặp lại và chuyển số trang dạng `Trang 1/2` thành trường động `PAGE` / `NUMPAGES` của Word. |
+| **Đầu trang, chân trang, số trang** | Giữ được một phần | Tách header/footer lặp lại. Dãy số trang liên tiếp ở chân trang được chuyển thành trường `PAGE` của Word, kể cả tài liệu bỏ số trên trang đầu. |
 | **PDF dạng ảnh scan** | Giữ được một phần (OCR) | Tự động gọi `tesseract.js` (`vie`) khi trang không có lớp chữ; **tô sáng toàn trang và cảnh báo** vì OCR có thể nhận nhầm dấu và không giữ đúng phông gốc. |
 
 ## 5. Cách tự kiểm tra

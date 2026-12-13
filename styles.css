@@ -729,13 +729,28 @@ body {
 }
 
 .word-preview-host .docx-wrapper > section.docx {
-  max-width: 100% !important;
+  position: relative;
+  max-width: none !important;
+  flex: 0 0 auto;
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.14) !important;
   margin: 0 !important;
 }
 
-.preview-grid.view-both .word-preview-host .docx-wrapper > section.docx {
-  zoom: 0.68;
+.preview-page-number {
+  position: absolute;
+  line-height: 1;
+  color: #000;
+}
+
+.alternative-converter {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.alternative-converter a {
+  color: var(--primary);
+  font-weight: 650;
+  margin-right: 6px;
 }
 
 .word-preview-fallback {

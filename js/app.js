@@ -136,8 +136,8 @@ function renderWarnings(warnings) {
     const li = document.createElement('li');
     li.className = 'warning-item severity-info';
     li.innerHTML =
-      '<div class="warning-top"><span class="warning-title">Không phát hiện vùng lỗi hoặc phần tử bị khóa.</span></div>' +
-      '<p class="warning-desc">Toàn bộ văn bản và bảng biểu đã được dựng lại dưới dạng có thể chỉnh sửa trong Word.</p>';
+      '<div class="warning-top"><span class="warning-title">Không phát hiện mục cần đánh dấu tự động.</span></div>' +
+      '<p class="warning-desc">Đối chiếu bản PDF để kiểm tra vị trí, khoảng cách và cách ngắt trang.</p>';
     els.warningsList.appendChild(li);
     return;
   }
@@ -291,13 +291,66 @@ function renderFallbackHtmlPreview(docModel, highlightIssues, keepPdfLines) {
   els.wordPreviewContainer.appendChild(host);
 }
 
-async function renderWordPreview(blob, docModel, highlightIssues, keepPdfLines) {
+function fitWordPages() {
+  const wrapper = els.wordPreviewContainer.querySelector('.docx-wrapper');
+  const width = Math.min(640, wrapper?.clientWidth || 0);
+  if (!width) return;
+  for (const page of wrapper.querySelectorAll(':scope > section.docx')) {
+    // Scale the whole rendered page. Setting max-width changes its usable text width.
+    const originalWidth = page.offsetWidth;
+    if (originalWidth) page.style.zoom = String(Math.min(1, width / originalWidth));
+  }
+}
+
+const wordPaneResize = new ResizeObserver(fitWordPages);
+wordPaneResize.observe(els.wordPreviewContainer);
+
+function showPreviewPageNumbers(docModel) {
+  const { pagination, footer } = docModel;
+  if (!pagination || !footer) return;
+  const pages = els.wordPreviewContainer.querySelectorAll('.docx-wrapper > section.docx');
+  if (pages.length !== docModel.pages.length) return;
+  pages.forEach((page, index) => {
+    if (index === 0 && pagination.firstPageBlank) return;
+    const existingFooter = page.querySelector('footer');
+    if (existingFooter) existingFooter.hidden = true;
+    const label = document.createElement('span');
+    label.className = 'preview-page-number';
+    label.textContent = `${footer.hasTrangWord ? 'Trang ' : ''}${pagination.startNumber + index}` +
+      (footer.includeTotalPages ? `/${pages.length}` : '');
+    label.style.fontFamily = footer.fontFamily || 'Times New Roman';
+    label.style.fontSize = `${footer.fontSize}pt`;
+    label.style.bottom = `${pagination.position.distance}pt`;
+    if (footer.alignment === 'right') label.style.right = `${pagination.position.right}pt`;
+    else if (footer.alignment === 'left') label.style.left = `${pagination.position.left}pt`;
+    else {
+      label.style.left = '50%';
+      label.style.transform = 'translateX(-50%)';
+    }
+    page.appendChild(label);
+  });
+}
+
+function applyPreviewSpacing(previewSpacing) {
+  const used = new Map();
+  for (const paragraph of els.wordPreviewContainer.querySelectorAll('section.docx article p')) {
+    const spans = [...paragraph.children].filter((child) => child.tagName === 'SPAN' && child.textContent);
+    const key = spans.map((span) => span.textContent).join('');
+    const index = used.get(key) || 0;
+    const spacing = previewSpacing.get(key)?.[index];
+    if (!spacing || spacing.length !== spans.length) continue;
+    used.set(key, index + 1);
+    spans.forEach((span, i) => { span.style.letterSpacing = `${spacing[i] / 20}pt`; });
+  }
+}
+
+async function renderWordPreview(output, docModel, highlightIssues, keepPdfLines) {
   els.wordPreviewContainer.innerHTML =
     '<p style="color:#475569;padding:16px;">Đang dựng bản xem trước Word (.docx)...</p>';
   try {
     const docxPreview = await getDocxPreview();
     els.wordPreviewContainer.innerHTML = '';
-    await docxPreview.renderAsync(blob, els.wordPreviewContainer, null, {
+    await docxPreview.renderAsync(output.blob, els.wordPreviewContainer, null, {
       className: 'docx',
       inWrapper: true,
       ignoreWidth: false,
@@ -305,6 +358,9 @@ async function renderWordPreview(blob, docModel, highlightIssues, keepPdfLines) 
       breakPages: true,
       useBase64URL: true,
     });
+    applyPreviewSpacing(output.previewSpacing);
+    showPreviewPageNumbers(docModel);
+    fitWordPages();
     els.wordPaneInfo.textContent = highlightIssues
       ? 'Đang bật tô sáng vùng cần kiểm tra'
       : 'Bản sạch (không tô sáng)';
@@ -374,7 +430,7 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
 
     updateProgress(95, 'Đang hiển thị xem trước song song...', 'So sánh PDF gốc và tệp Word (.docx)...');
     const activeOut = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
-    await renderWordPreview(activeOut.blob, docModel, useHighlight, currentState.keepPdfLines);
+    await renderWordPreview(activeOut, docModel, useHighlight, currentState.keepPdfLines);
 
     updateProgress(100, 'Chuyển đổi hoàn tất!', `Đã tạo ${outputFileName} (${docModel.stats.pageCount} trang).`);
   } catch (err) {
@@ -479,7 +535,7 @@ els.toggleDocxHighlight.addEventListener('change', async () => {
   const out = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
   setBusy(true);
   try {
-    await renderWordPreview(out.blob, currentState.docModel, useHighlight, currentState.keepPdfLines);
+    await renderWordPreview(out, currentState.docModel, useHighlight, currentState.keepPdfLines);
   } finally {
     setBusy(false);
   }
@@ -494,7 +550,7 @@ els.keepPdfLines.addEventListener('change', async () => {
     currentState = prepareOutputs(previous, els.keepPdfLines.checked);
     const useHighlight = els.toggleDocxHighlight.checked;
     const out = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
-    await renderWordPreview(out.blob, currentState.docModel, useHighlight, currentState.keepPdfLines);
+    await renderWordPreview(out, currentState.docModel, useHighlight, currentState.keepPdfLines);
   } catch (error) {
     els.keepPdfLines.checked = previous.keepPdfLines;
     currentState = previous;

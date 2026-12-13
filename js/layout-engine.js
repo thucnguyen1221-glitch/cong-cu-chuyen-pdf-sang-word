@@ -246,13 +246,14 @@ function buildLinePlainText(items) {
   return out.trim();
 }
 
-function itemsToRuns(items, addWarningRef, tabGapSet = null) {
+function itemsToRuns(items, addWarningRef, tabGapSet = null, preserveGaps = false) {
   if (!items.length) return [];
   const runs = [];
 
   for (let i = 0; i < items.length; i += 1) {
     const cur = items[i];
     let prefix = '';
+    let gapWidthPt = 0;
     if (i > 0) {
       const prev = items[i - 1];
       if (cur.startsPdfLine) {
@@ -267,6 +268,7 @@ function itemsToRuns(items, addWarningRef, tabGapSet = null) {
           const minFs = Math.min(prev.fontSize, cur.fontSize);
           if (gap > minFs * 0.16 && !prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
             prefix = ' ';
+            gapWidthPt = gap;
           }
         } else if (!prev.text.endsWith(' ') && !cur.text.startsWith(' ')) {
           prefix = ' ';
@@ -295,7 +297,13 @@ function itemsToRuns(items, addWarningRef, tabGapSet = null) {
     };
 
     const last = runs[runs.length - 1];
-    if (
+    if (preserveGaps) {
+      if (gapWidthPt > 0) {
+        const spaces = Math.max(1, Math.round(gapWidthPt / (cur.fontSize * 0.25)));
+        runs.push({ ...run, text: '\u00a0'.repeat(spaces), sourceWidthPt: gapWidthPt });
+      }
+      runs.push({ ...run, text: gapWidthPt > 0 ? cur.text : run.text, sourceWidthPt: cur.w });
+    } else if (
       last &&
       last.type === 'text' &&
       last.fontFamily === run.fontFamily &&
@@ -345,6 +353,12 @@ function detectListStarter(text) {
   return null;
 }
 
+function isRightAlignedDate(line, boxLeft, boxRight) {
+  return line.x > boxLeft + (boxRight - boxLeft) * 0.33 &&
+    line.rightX > boxRight - 40 &&
+    /^[^,]{2,75},\s*ngày\s+.*tháng\s+.*năm\s+\d{4}\s*[.]?$/iu.test(line.text);
+}
+
 function buildParagraphsFromLines(
   lines,
   boxLeft,
@@ -381,6 +395,8 @@ function buildParagraphsFromLines(
     const curHasWideTabs = splitLineClusters(cur, Math.max(20, cur.fontSize * 2.1)).length >= 2;
 
     const shouldBreak =
+      isRightAlignedDate(cur, boxLeft, boxRight) ||
+      isRightAlignedDate(prev, boxLeft, boxRight) ||
       dy > medianPitch * 1.45 ||
       curAlign !== prevAlign ||
       Boolean(curList) ||
@@ -422,7 +438,11 @@ function buildParagraphsFromLines(
       }
     }
 
-    const alignDetected = tabStopsPt
+    const positionedDate = gLines.length === 1 && !forceCenter && !insideCell &&
+      isRightAlignedDate(firstLine, boxLeft, boxRight);
+    const alignDetected = positionedDate
+      ? 'right'
+      : tabStopsPt
       ? 'left'
       : forceCenter
       ? 'center'
@@ -464,10 +484,12 @@ function buildParagraphsFromLines(
     }
 
     let lineSpacingMultiple = 1.15;
+    let sourcePitch = medianPitch;
     if (gLines.length >= 2) {
       const avgDy =
         (gLines[gLines.length - 1].baselineY - gLines[0].baselineY) /
         (gLines.length - 1);
+      sourcePitch = avgDy;
       lineSpacingMultiple = clamp(avgDy / Math.max(8, firstLine.fontSize * 1.15), 1.0, 1.85);
     }
 
@@ -498,19 +520,32 @@ function buildParagraphsFromLines(
       }
     }
 
-    const runs = itemsToRuns(mergedItems, addWarningRef, tabGapSet);
+    const lastLine = gLines[gLines.length - 1];
+    const runs = itemsToRuns(mergedItems, addWarningRef, positionedDate ? null : tabGapSet, positionedDate);
     const hasHighlight = runs.some((r) => r.highlightIssue);
     const warningId = runs.find((r) => r.warningId)?.warningId || null;
 
     paragraphs.push({
       type: 'paragraph',
       y: firstLine.y,
-      bottomY: gLines[gLines.length - 1].bottomY,
+      bottomY: lastLine.bottomY,
+      firstBaselineY: firstLine.baselineY,
+      lastBaselineY: lastLine.baselineY,
+      sourceLineHeightPt: clamp(sourcePitch, firstLine.fontSize * 1.06, firstLine.fontSize * 1.85),
+      sourceLineWidthsPt: tabStopsPt || insideCell ? null : gLines.map((line, index) => {
+        const indent = alignment === 'left' || alignment === 'both'
+          ? leftIndentPt + (index === 0 ? firstLineIndentPt - hangingPt : 0)
+          : 0;
+        const available = boxRight - boxLeft - indent;
+        // Keep a small tolerance on full lines for substituted fonts and Word's shaping.
+        return positionedDate ? line.width : Math.max(1, Math.min(line.width, available * 0.948));
+      }),
+      rightIndentPt: positionedDate ? Math.max(0, boxRight - firstLine.rightX) : 0,
       alignment,
       leftIndentPt: Number(leftIndentPt.toFixed(1)),
       firstLineIndentPt: Number(firstLineIndentPt.toFixed(1)),
       hangingPt,
-      tabStopsPt,
+      tabStopsPt: positionedDate ? null : tabStopsPt,
       lineSpacingMultiple: Number(lineSpacingMultiple.toFixed(2)),
       spaceBeforePt,
       spaceAfterPt: defaultSpaceAfterPt,
@@ -1237,6 +1272,11 @@ function detectDecree30HeaderBlock(
   };
 }
 
+function isSignerHeading(text) {
+  const key = text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[Đđ]/g, 'D').toUpperCase().trim();
+  return /^(?:THANH VIEN (?:THU (?:NHAT|HAI|BA|TU)|[1-9]|[IVX]{1,4})|(?:DAI DIEN )?BEN [A-D])[.:]?$/u.test(key);
+}
+
 // Adobe / XY-Cut Multi-Column Partitioning for general 2-to-4 column bands (CVs, multi-signer blocks, sidebars, bilingual blocks)
 function detectMultiColumnBands(
   page,
@@ -1319,8 +1359,10 @@ function detectMultiColumnBands(
       .slice(i, j)
       .map((x) => x.line.text)
       .join(' ');
+    const positionedSigners = bandLineCount === 1 && info.clusters.length === 2 &&
+      info.clusters.every((cluster) => isSignerHeading(cluster.text));
     const isSigningOrDecreeBand =
-      /Nơi nhận|TM\.|KT\.|TL\.|TUQ\.|CHỦ TỊCH|GIÁM ĐỐC|HIỆU TRƯỞNG|NGƯỜI LẬP|KẾ TOÁN/i.test(
+      positionedSigners || /Nơi nhận|TM\.|KT\.|TL\.|TUQ\.|CHỦ TỊCH|GIÁM ĐỐC|HIỆU TRƯỞNG|NGƯỜI LẬP|KẾ TOÁN/i.test(
         bandPlainText
       ) || bandImages.length > 0;
 
@@ -1413,9 +1455,10 @@ function detectMultiColumnBands(
 
         const rowCells = colTextBuckets.map((itemsInCol, ci) => {
           const colTxt = itemsInCol.map((x) => x.text).join(' ');
-          const looksCenteredSig =
+          const looksCenteredSig = !positionedSigners && (
             (isSigningOrDecreeBand && !/Nơi nhận|^-/i.test(colTxt.trim()) && ci > 0) ||
-            (numCols >= 3 && isSigningOrDecreeBand);
+            (numCols >= 3 && isSigningOrDecreeBand)
+          );
           return {
             colIndex: ci,
             colSpan: 1,
@@ -1444,6 +1487,8 @@ function detectMultiColumnBands(
           colWidthsPt: finalColWidths,
           hasBorders: false,
           isDecree30Block: true,
+          positionedSigners,
+          firstBaselineY: info.line.baselineY,
           rows: [rowCells],
           warningId: null,
         });
@@ -1457,6 +1502,54 @@ function detectMultiColumnBands(
   }
 
   return { blocks, usedText, usedImages };
+}
+
+function detectPrintedPageNumbers(pages) {
+  if (pages.length < 2) return null;
+  const candidates = pages.map((page) => {
+    if (page.isScannedPage) return [];
+    const lowItems = page.textItems.filter((item) => item.baselineY > page.heightPt * 0.90);
+    return groupItemsIntoLines(lowItems).flatMap((line) => {
+      const match = /^(Trang\s+)?(\d{1,4})(\s*\/\s*\d{1,4})?$/iu.exec(line.text);
+      if (!match || line.width > 90) return [];
+      const mid = line.x + line.width / 2;
+      const alignment = mid > page.widthPt * 0.60 ? 'right' : mid < page.widthPt * 0.40 ? 'left' : 'center';
+      return [{
+        line, index: Number(match[2]), alignment, prefix: Boolean(match[1]), hasTotal: Boolean(match[3]),
+        distance: page.heightPt - line.baselineY, x: line.x, right: page.widthPt - line.rightX,
+        anchor: alignment === 'right' ? page.widthPt - line.rightX : alignment === 'left' ? line.x : mid - page.widthPt / 2,
+      }];
+    });
+  });
+
+  for (const [firstIndex, firstOptions] of candidates.slice(0, 2).entries()) {
+    if (firstIndex === 1 && (candidates[0].length || pages.length < 3)) break;
+    for (const first of firstOptions) {
+      const startNumber = first.index - firstIndex;
+      if (startNumber < 0) continue;
+      const matches = candidates.slice(firstIndex).map((options, offset) =>
+        options.find((candidate) => candidate.index === first.index + offset &&
+          candidate.alignment === first.alignment && candidate.prefix === first.prefix &&
+          candidate.hasTotal === first.hasTotal && Math.abs(candidate.distance - first.distance) < 5 &&
+          Math.abs(candidate.anchor - first.anchor) < 14)
+      );
+      if (matches.length < 2 || matches.some((match) => !match)) continue;
+      return {
+        startNumber, firstPageBlank: firstIndex === 1, lineByPage: new Map(matches.map((match, offset) =>
+          [pages[firstIndex + offset].pageNumber, match.line]
+        )), position: {
+          left: first.x, right: first.right,
+          distance: Math.max(12, first.distance - first.line.fontSize * 0.72),
+        }, footer: {
+          isPageNumber: true, hasTrangWord: first.prefix, includeTotalPages: first.hasTotal,
+          alignment: first.alignment, fontSize: first.line.fontSize,
+          fontFamily: first.line.items[0].fontFamily, rawText: first.line.text,
+        },
+      };
+    }
+  }
+
+  return null;
 }
 
 export function reconstructDocument(analyzed) {
@@ -1488,8 +1581,9 @@ export function reconstructDocument(analyzed) {
     }
   }
 
+  const pagination = detectPrintedPageNumbers(analyzed.pages);
   let docHeader = null;
-  let docFooter = null;
+  let docFooter = pagination?.footer || null;
 
   const docPages = [];
   let totalTables = 0;
@@ -1566,8 +1660,13 @@ export function reconstructDocument(analyzed) {
 
     const pageHeaderItems = [];
     const pageFooterItems = [];
+    const printedNumberItems = new Set(pagination?.lineByPage.get(pageNumber)?.items || []);
     page.textItems.forEach((it, idx) => {
       const trimmed = it.text.trim();
+      if (printedNumberItems.has(it)) {
+        consumedTextSet.add(idx);
+        return;
+      }
       if (it.y < 44 && pageCount >= 2) {
         const lineKey = page.textItems
           .filter((x) => Math.abs(x.y - it.y) < 5)
@@ -1583,7 +1682,7 @@ export function reconstructDocument(analyzed) {
           return;
         }
       }
-      if (it.y > heightPt - 46) {
+      if (!pagination && it.y > heightPt - 46) {
         const isPageNumPattern =
           /^(Trang\s*)?\d+(\s*\/\s*\d+)?$/i.test(trimmed) ||
           /^-\s*\d+\s*-$/.test(trimmed);
@@ -1836,6 +1935,11 @@ export function reconstructDocument(analyzed) {
     for (let bi = 1; bi < pageBlocks.length; bi += 1) {
       const prevB = pageBlocks[bi - 1];
       const curB = pageBlocks[bi];
+      if (prevB.type === 'paragraph' && (curB.type === 'paragraph' || curB.positionedSigners)) {
+        curB.sourceSpaceBeforePt = clamp(
+          curB.firstBaselineY - prevB.lastBaselineY - prevB.sourceLineHeightPt, 0, 100
+        );
+      }
       if (curB.type === 'paragraph') {
         const prevBottom = prevB.bottomY || prevB.y;
         const gap = curB.y - prevBottom;
@@ -1857,6 +1961,11 @@ export function reconstructDocument(analyzed) {
     pages: docPages,
     header: docHeader,
     footer: docFooter,
+    pagination: pagination ? {
+      startNumber: pagination.startNumber,
+      firstPageBlank: pagination.firstPageBlank,
+      position: pagination.position,
+    } : null,
     warnings,
     stats: {
       pageCount,

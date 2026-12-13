@@ -30,7 +30,7 @@ function normalizeHexColor(hex, fallback = '000000') {
   return /^[0-9A-F]{6}$/.test(clean) ? clean : fallback;
 }
 
-function buildRunXml(run, highlightIssues, keepPdfLines) {
+function buildRunXml(run, highlightIssues, keepPdfLines, spacingTwips = 0) {
   if (run.type === 'lineBreak') {
     if (keepPdfLines) return '<w:r><w:br/></w:r>';
     return run.space ? '<w:r><w:t xml:space="preserve"> </w:t></w:r>' : '';
@@ -46,6 +46,7 @@ function buildRunXml(run, highlightIssues, keepPdfLines) {
   if (run.bold) rPr += '<w:b/>';
   if (run.italic) rPr += '<w:i/>';
   if (color !== '000000') rPr += `<w:color w:val="${color}"/>`;
+  if (spacingTwips) rPr += `<w:spacing w:val="${spacingTwips}"/>`;
   rPr += `<w:sz w:val="${szHalfPt}"/><w:szCs w:val="${szHalfPt}"/>`;
   if (highlightIssues && run.highlightIssue) {
     rPr += '<w:highlight w:val="yellow"/>';
@@ -113,6 +114,49 @@ function buildShortRuleXml(rule) {
 }
 
 export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = true } = {}) {
+  const measure = keepPdfLines ? globalThis.document?.createElement('canvas').getContext('2d') : null;
+  const previewSpacing = new Map();
+
+  const renderRuns = (block) => {
+    const runs = block.runs || [];
+    if (!measure || !block.sourceLineWidthsPt) {
+      return runs.map((run) => buildRunXml(run, highlightIssues, keepPdfLines)).join('');
+    }
+    const lines = [[]];
+    for (const run of runs) {
+      if (run.type === 'lineBreak') lines.push([]);
+      else lines.at(-1).push(run);
+    }
+    const spacings = [];
+    const xml = lines.map((line, index) => {
+      const metrics = line.map((run) => {
+        const size = Math.max(5, Math.round((run.fontSize || 13) * 2) / 2);
+        const font = JSON.stringify(run.fontFamily || 'Times New Roman');
+        measure.font = `${run.italic ? 'italic' : 'normal'} ${run.bold ? 'bold' : 'normal'} ${size}pt ${font}`;
+        return {
+          widthPt: measure.measureText(run.text || '').width * 0.75,
+          charCount: Array.from(run.text || '').length,
+        };
+      });
+      const widthPt = metrics.reduce((sum, item) => sum + item.widthPt, 0);
+      const charCount = metrics.reduce((sum, item) => sum + item.charCount, 0);
+      return line.map((run, runIndex) => {
+        const targetPt = run.sourceWidthPt ?? block.sourceLineWidthsPt[index];
+        const measured = run.sourceWidthPt == null ? { widthPt, charCount } : metrics[runIndex];
+        const spacing = measured.charCount && Number.isFinite(targetPt)
+          ? Math.max(-40, Math.min(32, Math.round((targetPt - measured.widthPt) * PT_TO_TWIP / measured.charCount)))
+          : 0;
+        if (run.text) spacings.push(spacing);
+        return buildRunXml(run, highlightIssues, true, spacing);
+      }).join('');
+    }).join('<w:r><w:br/></w:r>');
+    const key = runs.map((run) => run.text || '').join('');
+    const occurrences = previewSpacing.get(key) || [];
+    occurrences.push(spacings);
+    previewSpacing.set(key, occurrences);
+    return xml;
+  };
+
   const warningsById = new Map();
   for (const w of docModel.warnings || []) {
     warningsById.set(w.id, w);
@@ -133,6 +177,7 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
   };
 
   const mediaFiles = [];
+  let pageLineScale = 1;
   let docPrCounter = 1;
   const registerImage = (bytes) => {
     const idx = mediaFiles.length + 1;
@@ -172,14 +217,19 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
           .map((pos) => `<w:tab w:val="left" w:pos="${ptToTwips(pos)}"/>`)
           .join('')}</w:tabs>`;
       }
-      const lineVal = Math.max(240, Math.round((block.lineSpacingMultiple || 1.15) * 240));
-      pPr += `<w:spacing w:before="${ptToTwips(block.spaceBeforePt)}" w:after="${ptToTwips(block.spaceAfterPt)}" w:line="${lineVal}" w:lineRule="auto"/>`;
+      const exactLine = keepPdfLines && Number.isFinite(block.sourceLineHeightPt);
+      const lineVal = exactLine ? ptToTwips(block.sourceLineHeightPt * pageLineScale) :
+        Math.max(240, Math.round((block.lineSpacingMultiple || 1.15) * 240));
+      const before = keepPdfLines ? block.sourceSpaceBeforePt ?? block.spaceBeforePt : block.spaceBeforePt;
+      pPr += `<w:spacing w:before="${ptToTwips(before)}" w:after="${ptToTwips(block.spaceAfterPt)}" w:line="${lineVal}" w:lineRule="${exactLine ? 'exact' : 'auto'}"/>`;
 
       const leftTw = ptToTwips(block.leftIndentPt);
       const firstTw = ptToTwips(block.firstLineIndentPt);
       const hangTw = ptToTwips(block.hangingPt);
-      if (leftTw > 0 || firstTw > 0 || hangTw > 0) {
+      const rightTw = ptToTwips(block.rightIndentPt);
+      if (leftTw > 0 || rightTw > 0 || firstTw > 0 || hangTw > 0) {
         let indAttrs = `w:left="${leftTw}"`;
+        if (rightTw > 0) indAttrs += ` w:right="${rightTw}"`;
         if (hangTw > 0) {
           indAttrs += ` w:hanging="${hangTw}"`;
         } else if (firstTw > 0) {
@@ -191,9 +241,7 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
       const jc = block.alignment || 'left';
       pPr += `<w:jc w:val="${jc}"/>`;
 
-      let runsXml = (block.runs || [])
-        .map((r) => buildRunXml(r, highlightIssues, keepPdfLines))
-        .join('');
+      let runsXml = renderRuns(block);
       const commentId = allocateCommentId(block.warningId);
       if (commentId && runsXml) {
         runsXml = buildCommentAnchorPair(commentId, runsXml);
@@ -234,14 +282,15 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
       }
 
       const minColW = colWidths.length ? Math.min(...colWidths) : 80;
-      const cellPadLR = minColW < 55 ? '40' : block.isDecree30Block ? '50' : '70';
+      const cellPadLR = block.positionedSigners ? '0' : minColW < 55 ? '40' : block.isDecree30Block ? '50' : '70';
+      const cellPadTB = block.positionedSigners ? '0' : '50';
       const tblPr =
         `<w:tblPr>` +
         `<w:tblW w:w="${totalWidthTw}" w:type="dxa"/>` +
-        `<w:jc w:val="center"/>` +
+        `<w:jc w:val="${block.positionedSigners ? 'left' : 'center'}"/>` +
         tblBordersXml +
         `<w:tblLayout w:type="fixed"/>` +
-        `<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
+        `<w:tblCellMar><w:top w:w="${cellPadTB}" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
         `</w:tblPr>`;
 
       const tableCommentId = allocateCommentId(block.warningId);
@@ -309,7 +358,10 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
                 tcPr += '<w:vAlign w:val="center"/>';
               }
 
-              let innerBlocksXml = (cell.blocks || []).map(renderBlock).join('');
+              let innerBlocksXml = (cell.blocks || []).map((inner, index) =>
+                renderBlock(block.positionedSigners && index === 0 && inner.type === 'paragraph'
+                  ? { ...inner, sourceSpaceBeforePt: block.sourceSpaceBeforePt } : inner)
+              ).join('');
               if (!innerBlocksXml) {
                 innerBlocksXml = '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
               }
@@ -338,29 +390,60 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
 
   const bodyChunks = [];
   const pages = docModel.pages || [];
+  const pagination = docModel.pagination;
+  const footerParts = new Map();
+  let sectionStartsAt = 0;
 
-  const buildSectPr = (page, includeHeaderFooterRefs, isLastSection) => {
+  const registerFooter = (margins) => {
+    const side = docModel.footer.alignment;
+    const indent = pagination && (side === 'left' || side === 'right')
+      ? Math.round((pagination.position[side] - margins[side]) * PT_TO_TWIP)
+      : 0;
+    if (!footerParts.has(indent)) {
+      const n = footerParts.size + 1;
+      footerParts.set(indent, {
+        id: `rIdFtr${n}`,
+        target: `footer${n}.xml`,
+        indents: indent ? `<w:ind w:${side}="${indent}"/>` : '',
+      });
+    }
+    return footerParts.get(indent);
+  };
+
+  const buildSectPr = (page, isFirstSection, isLastSection) => {
     const orientAttr = page.orientation === 'landscape' ? ' w:orient="landscape"' : '';
     const m = page.margins || { top: 57, bottom: 57, left: 85, right: 43 };
     const maxDim = Math.max(page.widthPt || 595, page.heightPt || 842);
     const scale = maxDim > MAX_WORD_PAGE_PT ? MAX_WORD_PAGE_PT / maxDim : 1;
 
     let xml = '<w:sectPr>';
-    if (includeHeaderFooterRefs) {
-      if (hasHeader) xml += '<w:headerReference w:type="default" r:id="rIdHdr1"/>';
-      if (hasFooter) xml += '<w:footerReference w:type="default" r:id="rIdFtr1"/>';
+    const firstPageBlank = isFirstSection && pagination?.firstPageBlank;
+    if (hasHeader) {
+      xml += '<w:headerReference w:type="default" r:id="rIdHdr1"/>';
+      if (firstPageBlank) xml += '<w:headerReference w:type="first" r:id="rIdHdr1"/>';
     }
+    if (hasFooter) xml += `<w:footerReference w:type="default" r:id="${registerFooter(m).id}"/>`;
     if (!isLastSection) {
       xml += '<w:type w:val="nextPage"/>';
     }
     xml += `<w:pgSz w:w="${ptToTwips(page.widthPt * scale)}" w:h="${ptToTwips(page.heightPt * scale)}"${orientAttr}/>`;
-    xml += `<w:pgMar w:top="${ptToTwips(m.top * scale)}" w:right="${ptToTwips(m.right * scale)}" w:bottom="${ptToTwips(m.bottom * scale)}" w:left="${ptToTwips(m.left * scale)}" w:header="450" w:footer="450" w:gutter="0"/>`;
+    const footerDistance = pagination ? ptToTwips(pagination.position.distance * scale) : 450;
+    // Allow a line or two of variation before a source page's explicit break.
+    const bottomMargin = keepPdfLines ? Math.max(24, m.bottom - 32) : m.bottom;
+    xml += `<w:pgMar w:top="${ptToTwips(m.top * scale)}" w:right="${ptToTwips(m.right * scale)}" w:bottom="${ptToTwips(bottomMargin * scale)}" w:left="${ptToTwips(m.left * scale)}" w:header="450" w:footer="${footerDistance}" w:gutter="0"/>`;
+    if (isFirstSection && pagination) xml += `<w:pgNumType w:start="${pagination.startNumber}"/>`;
+    if (firstPageBlank) xml += '<w:titlePg/>';
     xml += '</w:sectPr>';
     return xml;
   };
 
   for (let pi = 0; pi < pages.length; pi += 1) {
     const page = pages[pi];
+    const lastBlock = page.blocks?.at(-1);
+    // A densely filled text page needs a little room for variations in font metrics.
+    const isDenseTextPage = (lastBlock?.bottomY ?? 0) > page.heightPt * 0.89 &&
+      page.blocks.filter((block) => block.type === 'paragraph').length > 10;
+    pageLineScale = isDenseTextPage ? 0.957 : 1;
     const pageXml = (page.blocks || []).map(renderBlock).join('');
     bodyChunks.push(pageXml);
 
@@ -370,12 +453,16 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
         Math.abs(page.widthPt - nextPage.widthPt) < 4 &&
         Math.abs(page.heightPt - nextPage.heightPt) < 4 &&
         page.orientation === nextPage.orientation;
-      if (sameGeometry) {
-        bodyChunks.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+      const sameMargins = !keepPdfLines || ['top', 'right', 'bottom', 'left'].every((edge) =>
+        Math.abs((page.margins?.[edge] ?? 0) - (nextPage.margins?.[edge] ?? 0)) < 4
+      );
+      if (sameGeometry && sameMargins) {
+        bodyChunks.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>');
       } else {
         bodyChunks.push(
-          `<w:p><w:pPr>${buildSectPr(page, pi === 0, false)}</w:pPr></w:p>`
+          `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${buildSectPr(page, sectionStartsAt === 0, false)}</w:pPr></w:p>`
         );
+        sectionStartsAt = pi + 1;
       }
     }
   }
@@ -386,7 +473,7 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
     orientation: 'portrait',
     margins: { top: 57, bottom: 57, left: 85, right: 43 },
   };
-  const finalSectPr = buildSectPr(lastPage, true, true);
+  const finalSectPr = buildSectPr(lastPage, sectionStartsAt === 0, true);
 
   const documentXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
@@ -426,11 +513,11 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
       target: 'header1.xml',
     });
   }
-  if (hasFooter) {
+  for (const { id, target } of footerParts.values()) {
     docRels.push({
-      id: 'rIdFtr1',
+      id,
       type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer',
-      target: 'footer1.xml',
+      target,
     });
   }
   if (usedComments.length > 0) {
@@ -474,9 +561,9 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml',
     });
   }
-  if (hasFooter) {
+  for (const { target } of footerParts.values()) {
     contentOverrides.push({
-      part: '/word/footer1.xml',
+      part: `/word/${target}`,
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
     });
   }
@@ -592,26 +679,26 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
   if (hasFooter) {
     const f = docModel.footer;
     const sz = Math.max(16, Math.round((f.fontSize || 10) * 2));
+    const font = escapeXml(f.fontFamily || 'Times New Roman');
+    const footerStyle = `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/><w:color w:val="${pagination ? '000000' : '475569'}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+    const footerText = (value) => `<w:r>${footerStyle}<w:t xml:space="preserve">${escapeXml(value)}</w:t></w:r>`;
     let ftrContent = '';
     if (f.isPageNumber) {
-      const prefix = f.hasTrangWord ? 'Trang ' : '';
-      ftrContent =
-        (prefix
-          ? `<w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${prefix}</w:t></w:r>`
-          : '') +
-        `<w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>` +
+      ftrContent = (f.hasTrangWord ? footerText('Trang ') : '') +
+        `<w:fldSimple w:instr=" PAGE ">${footerText('1')}</w:fldSimple>` +
         (f.includeTotalPages
-          ? `<w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">/</w:t></w:r>` +
-            `<w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>`
+          ? footerText('/') + `<w:fldSimple w:instr=" NUMPAGES ">${footerText('1')}</w:fldSimple>`
           : '');
     } else {
-      ftrContent = `<w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXml(f.rawText)}</w:t></w:r>`;
+      ftrContent = footerText(f.rawText);
     }
-    const ftrXml =
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-      `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
-      `<w:p><w:pPr><w:jc w:val="${f.alignment || 'center'}"/></w:pPr>${ftrContent}</w:p></w:ftr>`;
-    files['word/footer1.xml'] = enc.encode(ftrXml);
+    for (const { target, indents } of footerParts.values()) {
+      const ftrXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+        `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+        `<w:p><w:pPr>${indents}<w:jc w:val="${f.alignment || 'center'}"/>${footerStyle}</w:pPr>${ftrContent}</w:p></w:ftr>`;
+      files[`word/${target}`] = enc.encode(ftrXml);
+    }
   }
 
   if (usedComments.length > 0) {
@@ -636,6 +723,7 @@ export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = tru
   const zipped = fflate.zipSync(files, { level: 6 });
   return {
     bytes: zipped,
+    previewSpacing,
     blob: new Blob([zipped], {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     }),
