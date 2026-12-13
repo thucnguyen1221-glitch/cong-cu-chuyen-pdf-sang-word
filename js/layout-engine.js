@@ -255,7 +255,9 @@ function itemsToRuns(items, addWarningRef, tabGapSet = null) {
     let prefix = '';
     if (i > 0) {
       const prev = items[i - 1];
-      if (tabGapSet && tabGapSet.has(i)) {
+      if (cur.startsPdfLine) {
+        runs.push({ type: 'lineBreak', space: /\s$/.test(prev.text) ? '' : ' ' });
+      } else if (tabGapSet && tabGapSet.has(i)) {
         runs.push({ type: 'tab' });
       } else {
         const sameLine =
@@ -489,7 +491,7 @@ function buildParagraphsFromLines(
         lineItems = cloned;
       }
       if (li > 0 && lineItems.length > 0) {
-        const firstCopy = { ...lineItems[0], text: ` ${lineItems[0].text.trimStart()}` };
+        const firstCopy = { ...lineItems[0], text: lineItems[0].text.trimStart(), startsPdfLine: true };
         mergedItems.push(firstCopy, ...lineItems.slice(1));
       } else {
         mergedItems.push(...lineItems);

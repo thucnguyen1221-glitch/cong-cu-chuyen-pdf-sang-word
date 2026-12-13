@@ -98,6 +98,10 @@
 
       <div class="highlight-controls">
         <label class="checkbox-label">
+          <input type="checkbox" id="keep-pdf-lines" checked />
+          <span><strong>Giữ xuống dòng theo PDF</strong> · Bỏ chọn để Word tự dàn lại dòng trong đoạn văn.</span>
+        </label>
+        <label class="checkbox-label">
           <input type="checkbox" id="toggle-docx-highlight" checked />
           <span>
             <strong>Tô sáng (highlight vàng) &amp; gắn chú thích trong tệp Word</strong>
@@ -170,7 +174,7 @@
               <h3>Phương án A – Chạy 100% trong trình duyệt (Đang sử dụng)</h3>
               <ul>
                 <li><strong>Ưu điểm:</strong> Bảo mật tuyệt đối (tệp không rời khỏi máy), không tốn chi phí máy chủ, chạy ngay trên GitHub Pages / Netlify.</li>
-                <li><strong>Công nghệ:</strong> <code>pdf.js</code> trích xuất chữ, tọa độ, màu, đường kẻ bảng và ảnh; engine bố cục dựng lại khối 2 cột Nghị định 30, bảng gộp ô và đoạn văn chảy tự nhiên; <code>fflate</code> nén chuẩn OOXML <code>.docx</code>; <code>tesseract.js</code> nhận dạng OCR tiếng Việt khi gặp trang scan.</li>
+                <li><strong>Công nghệ:</strong> <code>pdf.js</code> trích xuất chữ, tọa độ, màu, đường kẻ bảng và ảnh; engine bố cục dựng lại khối 2 cột Nghị định 30, bảng gộp ô và các điểm xuống dòng từ PDF; <code>fflate</code> nén chuẩn OOXML <code>.docx</code>; <code>tesseract.js</code> nhận dạng OCR tiếng Việt khi gặp trang scan.</li>
               </ul>
             </div>
             <div class="method-box">

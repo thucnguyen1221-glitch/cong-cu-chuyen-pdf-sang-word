@@ -23,6 +23,7 @@ const els = {
   btnDownloadMain: document.getElementById('btn-download-main'),
   btnDownloadClean: document.getElementById('btn-download-clean'),
   toggleDocxHighlight: document.getElementById('toggle-docx-highlight'),
+  keepPdfLines: document.getElementById('keep-pdf-lines'),
   togglePreviewHighlight: document.getElementById('toggle-preview-highlight'),
   warningsPanel: document.getElementById('warnings-panel'),
   warningCountBadge: document.getElementById('warning-count-badge'),
@@ -38,6 +39,7 @@ const els = {
 
 let docxPreviewModulePromise = null;
 let currentState = null;
+let busy = false;
 
 async function getDocxPreview() {
   if (!docxPreviewModulePromise) {
@@ -61,8 +63,13 @@ function clearError() {
 }
 
 function setBusy(isBusy) {
+  busy = isBusy;
   els.btnChoose.disabled = isBusy;
   els.btnSample.disabled = isBusy;
+  els.keepPdfLines.disabled = isBusy;
+  els.toggleDocxHighlight.disabled = isBusy;
+  els.btnDownloadMain.disabled = isBusy;
+  els.btnDownloadClean.disabled = isBusy;
 }
 
 function updateProgress(percent, label, detail) {
@@ -239,7 +246,7 @@ function renderPdfPreview(analyzed, warnings) {
   }
 }
 
-function renderFallbackHtmlPreview(docModel, highlightIssues) {
+function renderFallbackHtmlPreview(docModel, highlightIssues, keepPdfLines) {
   const host = document.createElement('div');
   host.className = 'word-preview-fallback';
   for (const page of docModel.pages) {
@@ -253,6 +260,10 @@ function renderFallbackHtmlPreview(docModel, highlightIssues) {
         const p = document.createElement('p');
         p.style.textAlign = b.alignment === 'both' ? 'justify' : b.alignment || 'left';
         for (const r of b.runs || []) {
+          if (r.type === 'lineBreak') {
+            p.append(keepPdfLines ? document.createElement('br') : r.space || '');
+            continue;
+          }
           if (r.type === 'tab') {
             const tabSp = document.createElement('span');
             tabSp.innerHTML = '&emsp;&emsp;';
@@ -280,7 +291,7 @@ function renderFallbackHtmlPreview(docModel, highlightIssues) {
   els.wordPreviewContainer.appendChild(host);
 }
 
-async function renderWordPreview(blob, docModel, highlightIssues) {
+async function renderWordPreview(blob, docModel, highlightIssues, keepPdfLines) {
   els.wordPreviewContainer.innerHTML =
     '<p style="color:#475569;padding:16px;">Đang dựng bản xem trước Word (.docx)...</p>';
   try {
@@ -299,7 +310,7 @@ async function renderWordPreview(blob, docModel, highlightIssues) {
       : 'Bản sạch (không tô sáng)';
   } catch (err) {
     console.warn('Không tải được docx-preview từ CDN, dùng bản xem trước HTML dự phòng:', err);
-    renderFallbackHtmlPreview(docModel, highlightIssues);
+    renderFallbackHtmlPreview(docModel, highlightIssues, keepPdfLines);
   }
 }
 
@@ -309,6 +320,21 @@ function setPreviewMode(mode) {
   for (const btn of els.tabButtons) {
     btn.classList.toggle('active', btn.dataset.view === mode);
   }
+}
+
+function prepareOutputs(state, keepPdfLines) {
+  const { docModel } = state;
+  const highlightedOut = buildDocx(docModel, { highlightIssues: true, keepPdfLines });
+  const cleanOut = buildDocx(docModel, { highlightIssues: false, keepPdfLines });
+  window.__lastConversion = {
+    docModel,
+    highlightedBytes: highlightedOut.bytes,
+    cleanBytes: cleanOut.bytes,
+    highlightedBlob: highlightedOut.blob,
+    cleanBlob: cleanOut.blob,
+    warnings: docModel.warnings,
+  };
+  return { ...state, highlightedOut, cleanOut, keepPdfLines };
 }
 
 async function processPdfBytes(arrayBuffer, originalFileName) {
@@ -331,27 +357,8 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
     const docModel = reconstructDocument(analyzed);
 
     updateProgress(86, 'Đang tạo tệp Word (.docx)...', 'Đóng gói XML chuẩn OOXML và gắn vùng tô sáng cảnh báo...');
-    const highlightedOut = buildDocx(docModel, { highlightIssues: true });
-    const cleanOut = buildDocx(docModel, { highlightIssues: false });
-
+    currentState = prepareOutputs({ outputFileName, cleanFileName, docModel, analyzed }, els.keepPdfLines.checked);
     const useHighlight = els.toggleDocxHighlight.checked;
-    currentState = {
-      outputFileName,
-      cleanFileName,
-      docModel,
-      analyzed,
-      highlightedOut,
-      cleanOut,
-    };
-
-    window.__lastConversion = {
-      docModel,
-      highlightedBytes: highlightedOut.bytes,
-      cleanBytes: cleanOut.bytes,
-      highlightedBlob: highlightedOut.blob,
-      cleanBlob: cleanOut.blob,
-      warnings: docModel.warnings,
-    };
 
     els.resultFilename.textContent = outputFileName;
     renderStats(docModel.stats);
@@ -366,8 +373,8 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
     els.previewSection.classList.remove('hidden');
 
     updateProgress(95, 'Đang hiển thị xem trước song song...', 'So sánh PDF gốc và tệp Word (.docx)...');
-    const activeOut = useHighlight ? highlightedOut : cleanOut;
-    await renderWordPreview(activeOut.blob, docModel, useHighlight);
+    const activeOut = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
+    await renderWordPreview(activeOut.blob, docModel, useHighlight, currentState.keepPdfLines);
 
     updateProgress(100, 'Chuyển đổi hoàn tất!', `Đã tạo ${outputFileName} (${docModel.stats.pageCount} trang).`);
   } catch (err) {
@@ -380,7 +387,7 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
 }
 
 async function handleSelectedFile(file) {
-  if (!file) return;
+  if (busy || !file) return;
   clearError();
   const isPdf =
     file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
@@ -405,12 +412,12 @@ els.btnChoose.addEventListener('click', (e) => {
 });
 
 els.dropZone.addEventListener('click', (e) => {
-  if (e.target.closest('button')) return;
+  if (busy || e.target.closest('button')) return;
   els.fileInput.click();
 });
 
 els.dropZone.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
+  if (!busy && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault();
     els.fileInput.click();
   }
@@ -454,7 +461,7 @@ els.btnSample.addEventListener('click', async (e) => {
 });
 
 els.btnDownloadMain.addEventListener('click', () => {
-  if (!currentState) return;
+  if (!currentState || busy) return;
   const out = els.toggleDocxHighlight.checked
     ? currentState.highlightedOut
     : currentState.cleanOut;
@@ -462,15 +469,39 @@ els.btnDownloadMain.addEventListener('click', () => {
 });
 
 els.btnDownloadClean.addEventListener('click', () => {
-  if (!currentState) return;
+  if (!currentState || busy) return;
   triggerBlobDownload(currentState.cleanOut.blob, currentState.cleanFileName);
 });
 
 els.toggleDocxHighlight.addEventListener('change', async () => {
-  if (!currentState) return;
+  if (!currentState || busy) return;
   const useHighlight = els.toggleDocxHighlight.checked;
   const out = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
-  await renderWordPreview(out.blob, currentState.docModel, useHighlight);
+  setBusy(true);
+  try {
+    await renderWordPreview(out.blob, currentState.docModel, useHighlight, currentState.keepPdfLines);
+  } finally {
+    setBusy(false);
+  }
+});
+
+els.keepPdfLines.addEventListener('change', async () => {
+  if (!currentState || busy) return;
+  const previous = currentState;
+  clearError();
+  setBusy(true);
+  try {
+    currentState = prepareOutputs(previous, els.keepPdfLines.checked);
+    const useHighlight = els.toggleDocxHighlight.checked;
+    const out = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
+    await renderWordPreview(out.blob, currentState.docModel, useHighlight, currentState.keepPdfLines);
+  } catch (error) {
+    els.keepPdfLines.checked = previous.keepPdfLines;
+    currentState = previous;
+    showError('Chưa tạo được bản Word theo cách xuống dòng đã chọn. ' + error.message);
+  } finally {
+    setBusy(false);
+  }
 });
 
 els.togglePreviewHighlight.addEventListener('change', () => {

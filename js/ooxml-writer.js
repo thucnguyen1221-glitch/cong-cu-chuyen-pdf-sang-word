@@ -30,7 +30,11 @@ function normalizeHexColor(hex, fallback = '000000') {
   return /^[0-9A-F]{6}$/.test(clean) ? clean : fallback;
 }
 
-function buildRunXml(run, highlightIssues) {
+function buildRunXml(run, highlightIssues, keepPdfLines) {
+  if (run.type === 'lineBreak') {
+    if (keepPdfLines) return '<w:r><w:br/></w:r>';
+    return run.space ? '<w:r><w:t xml:space="preserve"> </w:t></w:r>' : '';
+  }
   if (run.type === 'tab') {
     return '<w:r><w:tab/></w:r>';
   }
@@ -108,7 +112,7 @@ function buildShortRuleXml(rule) {
   );
 }
 
-export function buildDocx(docModel, { highlightIssues = true } = {}) {
+export function buildDocx(docModel, { highlightIssues = true, keepPdfLines = true } = {}) {
   const warningsById = new Map();
   for (const w of docModel.warnings || []) {
     warningsById.set(w.id, w);
@@ -188,7 +192,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
       pPr += `<w:jc w:val="${jc}"/>`;
 
       let runsXml = (block.runs || [])
-        .map((r) => buildRunXml(r, highlightIssues))
+        .map((r) => buildRunXml(r, highlightIssues, keepPdfLines))
         .join('');
       const commentId = allocateCommentId(block.warningId);
       if (commentId && runsXml) {
@@ -547,7 +551,7 @@ export function buildDocx(docModel, { highlightIssues = true } = {}) {
   const settingsXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
-    `<w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word/2013/wordml" w:val="15"/></w:compat>` +
+    `<w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:compat>${keepPdfLines ? '<w:doNotExpandShiftReturn/>' : ''}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word/2013/wordml" w:val="15"/></w:compat>` +
     `</w:settings>`;
 
   const fontTableXml =
