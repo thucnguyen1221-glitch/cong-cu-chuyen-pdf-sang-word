@@ -3,18 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chuyển PDF sang Word – giữ nguyên định dạng</title>
+  <title>Chuyển PDF ↔ Word</title>
   <link rel="stylesheet" href="./styles.css" />
+<link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#1051ae">
+  <style>
+    .quick{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;margin:14px auto;font:500 15px/1.5 system-ui}
+    .quick input{accent-color:#1461bb;width:18px;height:18px;vertical-align:middle}
+    .quick button:not(.btn){padding:10px 15px;border-radius:10px;background:white;border:1px solid #b3ccda;color:#164e79;font:inherit;cursor:pointer}
+    .quick button[hidden]{display:none}
+    #pack-status{overflow-wrap:anywhere}
+    #portable{font-size:14px;color:#475569}
+  </style>
 </head>
 <body>
   <header class="app-header">
     <div class="container header-inner">
       <div class="header-title-wrap">
-        <div class="brand-badge">v2.0 • Engine bố cục đa tầng chuẩn OOXML &amp; Nghị định 30</div>
-        <h1>Chuyển PDF sang Word – giữ nguyên định dạng</h1>
+        <div class="brand-badge">Xử lý trên thiết bị</div>
+        <h1>Chuyển PDF ↔ Word</h1>
         <p class="subtitle">
-          Tái tạo văn bản hành chính Việt Nam thành tệp <code>.docx</code> chỉnh sửa được:
-          khối quốc hiệu, bảng gộp ô, danh sách, ảnh, chữ ký và tự động tô sáng vùng cần kiểm tra.
+          PDF → Word có thể lệch dòng, bảng và chữ ký. Kiểm tra lại số liệu sau OCR.
+          Word → PDF chỉ xuất phần chữ chính, dàn lại trang A4, bỏ ảnh, đầu chân trang và cấu trúc bảng.
         </p>
       </div>
       <div class="privacy-pill" title="Toàn bộ quá trình đọc PDF và tạo tệp Word diễn ra ngay trên trình duyệt của bạn">
@@ -24,7 +34,8 @@
     </div>
   </header>
 
-  <main class="container main-content">
+  <div class="quick" role="status" id="startup">Đang nạp ứng dụng… Nếu chờ lâu, hãy kiểm tra mạng rồi tải lại trang.</div>
+  <main inert class="container main-content">
     <!-- Upload Card -->
     <section class="card upload-card" aria-labelledby="upload-heading">
       <h2 id="upload-heading" class="sr-only">Tải lên tệp PDF</h2>
@@ -34,7 +45,7 @@
         class="drop-zone"
         tabindex="0"
         role="button"
-        aria-label="Kéo thả tệp PDF vào đây hoặc nhấn để chọn tệp, tối đa 50 MB"
+        aria-label="Thả PDF hoặc Word vào đây hoặc nhấn để chọn tệp, tối đa 50 MB"
       >
         <div class="drop-icon" aria-hidden="true">
           <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -45,21 +56,22 @@
           </svg>
         </div>
         <div class="drop-text">
-          <strong>Kéo thả tệp PDF vào đây</strong>
-          <span>Hỗ trợ văn bản PDF và bản scan tiếng Việt (tối đa 50 MB)</span>
+          <strong>Thả PDF hoặc Word vào đây</strong>
+          <span>PDF, DOCX · Tối đa 50 MB · Mỗi lần một tệp</span>
         </div>
 
         <div class="upload-actions">
           <button type="button" id="btn-choose-file" class="btn btn-primary">
-            Chọn tệp PDF
+            Chọn tệp
           </button>
           <button type="button" id="btn-sample" class="btn btn-secondary">
             Thử với tệp mẫu
           </button>
         </div>
-        <input id="file-input" type="file" accept="application/pdf,.pdf" hidden />
+        <input id="file-input" type="file" accept="application/pdf,.pdf,.docx" hidden />
       </div>
 
+      <div class="quick"><label><input id="auto" type="checkbox" checked> Tự tải kết quả</label><button class="btn btn-primary" id="savePDF" hidden>Tải lại PDF</button></div>
       <div id="error-banner" class="alert alert-error hidden" role="alert"></div>
     </section>
 
@@ -96,18 +108,13 @@
         </div>
       </div>
 
-      <p class="alternative-converter">
-        <a href="https://www.adobe.com/acrobat/online/pdf-to-word.html" target="_blank" rel="noopener noreferrer">Thử chuyển bằng Adobe Acrobat trực tuyến</a>
-        <span>Adobe xử lý tệp bạn chọn tải lên trang của họ.</span>
-      </p>
-
       <div class="highlight-controls">
         <label class="checkbox-label">
           <input type="checkbox" id="keep-pdf-lines" checked />
           <span><strong>Giữ xuống dòng theo PDF</strong> · Bỏ chọn để Word tự dàn lại dòng trong đoạn văn.</span>
         </label>
         <label class="checkbox-label">
-          <input type="checkbox" id="toggle-docx-highlight" checked />
+          <input type="checkbox" id="toggle-docx-highlight" />
           <span>
             <strong>Tô sáng (highlight vàng) &amp; gắn chú thích trong tệp Word</strong>
             những chỗ không tái tạo hoặc không chỉnh sửa trực tiếp được
@@ -167,38 +174,10 @@
       </div>
     </section>
 
-    <!-- Technical & Method Comparison -->
-    <section class="card info-card">
-      <details>
-        <summary class="details-summary">
-          Thông tin kỹ thuật: Vì sao chọn chạy trên trình duyệt (Phương án A) &amp; khi nào cần máy chủ (Phương án B)
-        </summary>
-        <div class="details-body">
-          <div class="method-grid">
-            <div class="method-box">
-              <h3>Phương án A – Chạy 100% trong trình duyệt (Đang sử dụng)</h3>
-              <ul>
-                <li><strong>Ưu điểm:</strong> Bảo mật tuyệt đối (tệp không rời khỏi máy), không tốn chi phí máy chủ, chạy ngay trên GitHub Pages / Netlify.</li>
-                <li><strong>Công nghệ:</strong> <code>pdf.js</code> trích xuất chữ, tọa độ, màu, đường kẻ bảng và ảnh; engine bố cục dựng lại khối 2 cột Nghị định 30, bảng gộp ô và các điểm xuống dòng từ PDF; <code>fflate</code> nén chuẩn OOXML <code>.docx</code>; <code>tesseract.js</code> nhận dạng OCR tiếng Việt khi gặp trang scan.</li>
-              </ul>
-            </div>
-            <div class="method-box">
-              <h3>Phương án B – Máy chủ xử lý (<code>pdf2docx</code> / LibreOffice)</h3>
-              <ul>
-                <li><strong>Cải thiện được gì:</strong> Có quyền đọc đầy đủ bảng mã phông nhúng nội bộ (khi PDF thiếu <code>ToUnicode</code>), xử lý tốt hơn các trang dàn tạp chí nhiều cột phức tạp, hình vẽ vector chồng lớp, và OCR tốc độ cao hơn trên CPU máy chủ.</li>
-                <li><strong>Đánh đổi:</strong> Phải thông báo rõ và tải tài liệu lên máy chủ, cần cơ chế tự động xóa tệp ngay sau khi chuyển xong và duy trì hạ tầng Cloud Run / Render.</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </details>
-    </section>
+    <p>Không thấy tệp tải về? Bấm nút tải trong kết quả. Với tài liệu cần giữ nguyên hình thức, hãy dùng chức năng xuất PDF của Word.</p>
+  <div id="portable" class="quick"><button id="offline" type="button">Tải ứng dụng HTML ngoại tuyến</button><button id="install" type="button" hidden>Cài ứng dụng</button><span id="pack-status" role="status"></span></div>
   </main>
-
-  <footer class="app-footer container">
-    <p>Công cụ chuyển PDF sang Word (.docx) hỗ trợ chuẩn thể thức văn bản hành chính Việt Nam – chạy hoàn toàn phía trình duyệt.</p>
-  </footer>
-
   <script type="module" src="./js/app.js"></script>
+<script type="module" src="./portable.js"></script>
 </body>
 </html>

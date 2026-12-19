@@ -1,3 +1,4 @@
+import {wordPdf} from './word-pdf.js';
 import { analyzePdf } from './pdf-analyzer.js';
 import { reconstructDocument } from './layout-engine.js';
 import { buildDocx } from './ooxml-writer.js';
@@ -42,6 +43,7 @@ let currentState = null;
 let busy = false;
 
 async function getDocxPreview() {
+
   if (!docxPreviewModulePromise) {
     docxPreviewModulePromise = import(
       'https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/+esm'
@@ -348,6 +350,10 @@ async function renderWordPreview(output, docModel, highlightIssues, keepPdfLines
   els.wordPreviewContainer.innerHTML =
     '<p style="color:#475569;padding:16px;">Đang dựng bản xem trước Word (.docx)...</p>';
   try {
+    if(window.pdfWorkerSource){
+      renderFallbackHtmlPreview(docModel,highlightIssues,keepPdfLines);
+      return;
+    }
     const docxPreview = await getDocxPreview();
     els.wordPreviewContainer.innerHTML = '';
     await docxPreview.renderAsync(output.blob, els.wordPreviewContainer, null, {
@@ -393,6 +399,15 @@ function prepareOutputs(state, keepPdfLines) {
   return { ...state, highlightedOut, cleanOut, keepPdfLines };
 }
 
+const auto=document.querySelector('#auto');
+const save=document.querySelector('#savePDF');
+function resetOutput(){
+  save.hidden=true; save.onclick=null; currentState=null;
+  delete window.__lastConversion;
+  for(const panel of [els.resultPanel,els.previewSection,els.progressPanel]) panel.classList.add('hidden');
+  els.pdfPreviewPages.replaceChildren();
+  els.wordPreviewContainer.replaceChildren();
+}
 async function processPdfBytes(arrayBuffer, originalFileName) {
   clearError();
   setBusy(true);
@@ -410,6 +425,7 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
     });
 
     updateProgress(72, 'Đang tái tạo cấu trúc văn bản & bảng biểu...', 'Phân tích khối Nghị định 30, ô gộp và đoạn văn...');
+    if(!analyzed.pages.some(p=>p.textItems.length || p.images.length)) throw Error('Không có nội dung để chuyển.');
     const docModel = reconstructDocument(analyzed);
 
     updateProgress(86, 'Đang tạo tệp Word (.docx)...', 'Đóng gói XML chuẩn OOXML và gắn vùng tô sáng cảnh báo...');
@@ -430,6 +446,7 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
 
     updateProgress(95, 'Đang hiển thị xem trước song song...', 'So sánh PDF gốc và tệp Word (.docx)...');
     const activeOut = useHighlight ? currentState.highlightedOut : currentState.cleanOut;
+    if(auto.checked) triggerBlobDownload(activeOut.blob,outputFileName);
     await renderWordPreview(activeOut, docModel, useHighlight, currentState.keepPdfLines);
 
     updateProgress(100, 'Chuyển đổi hoàn tất!', `Đã tạo ${outputFileName} (${docModel.stats.pageCount} trang).`);
@@ -445,10 +462,12 @@ async function processPdfBytes(arrayBuffer, originalFileName) {
 async function handleSelectedFile(file) {
   if (busy || !file) return;
   clearError();
+  resetOutput();
+  const isWord=/\.docx$/i.test(file.name);
   const isPdf =
     file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
-  if (!isPdf) {
-    showError('Vui lòng chọn đúng tệp định dạng PDF (.pdf).');
+  if (!isPdf && !isWord) {
+    showError('Vui lòng chọn đúng tệp PDF hoặc Word (.docx).');
     return;
   }
   if (file.size > MAX_FILE_BYTES) {
@@ -457,8 +476,22 @@ async function handleSelectedFile(file) {
     );
     return;
   }
-  const buf = await file.arrayBuffer();
-  await processPdfBytes(buf, file.name);
+  setBusy(true);
+  try{
+    const buf=await file.arrayBuffer();
+    if(!isWord) return await processPdfBytes(buf,file.name);
+    updateProgress(25,'Đang tạo PDF từ chữ trong Word…',file.name);
+    const blob=await wordPdf(buf);
+    const name=file.name.replace(/\.docx$/i,'.pdf');
+    save.onclick=()=>triggerBlobDownload(blob,name);
+    save.hidden=false;
+    save.textContent='Tải PDF';
+    updateProgress(100,'Đã tạo '+name,'Bản chữ A4. Kiểm tra lại trước khi sử dụng.');
+    if(auto.checked) save.click();
+  }catch(e){
+    els.progressPanel.classList.add('hidden');
+    showError('Không xuất được tệp. '+e.message);
+  }finally{setBusy(false)}
 }
 
 // Event Wiring
@@ -497,13 +530,14 @@ els.dropZone.addEventListener('dragleave', () => {
 els.dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   els.dropZone.classList.remove('is-dragover');
+  if(e.dataTransfer.files.length!==1) return showError('Hãy thả một tệp mỗi lần.');
   const file = e.dataTransfer?.files?.[0];
   if (file) handleSelectedFile(file);
 });
 
 els.btnSample.addEventListener('click', async (e) => {
   e.stopPropagation();
-  clearError();
+  resetOutput(); clearError();
   setBusy(true);
   try {
     updateProgress(4, 'Đang tạo tệp PDF mẫu Nghị định 30...', 'Khởi tạo thông báo hành chính 2 trang kèm bảng gộp ô và chữ ký/dấu đỏ...');
@@ -570,3 +604,6 @@ els.togglePreviewHighlight.addEventListener('change', () => {
 for (const btn of els.tabButtons) {
   btn.addEventListener('click', () => setPreviewMode(btn.dataset.view));
 }
+
+document.querySelector('main').removeAttribute('inert');
+document.querySelector('#startup')?.remove();

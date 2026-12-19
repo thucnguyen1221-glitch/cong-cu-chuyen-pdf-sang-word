@@ -1,9 +1,23 @@
-# Chuyển PDF sang Word – giữ nguyên định dạng
+# Chuyển PDF ↔ Word
 
-- **Kho lưu trữ GitHub công khai:** <https://github.com/thucnguyen1221-glitch/cong-cu-chuyen-pdf-sang-word>
-- **Bản chạy trực tuyến (GitHub Pages):** <https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/>
+[Mở ứng dụng](https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/)
 
-Ứng dụng web tiếng Việt phiên bản **v2.0** chạy hoàn toàn trên trình duyệt (HTML, CSS, JavaScript ES Modules qua CDN jsDelivr, không cần bước build) để chuyển tệp `.pdf` sang `.docx` chuẩn OOXML với kiến trúc phân tích bố cục đa tầng tương tự `pdf2docx` / Adobe (phân vùng đa cột XY-Cut, điểm dừng Tab nội dòng, ghép nét bảng đứt đoạn, nhận diện bảng chỉ có đường ngang, khử trùng chữ giả đậm faux-bold, chuyển đổi TCVN3/VNI sang Unicode NFC, và hỗ trợ thể thức văn bản hành chính Việt Nam theo **Nghị định 30/2020/NĐ-CP**), đồng thời **tô sáng (highlight) và gắn chú thích rõ ràng** những vùng không thể tái tạo hoặc chỉnh sửa trực tiếp.
+Thả một PDF hoặc DOCX (tối đa 50 MB). PDF sang DOCX mặc định giữ điểm xuống dòng và tải bản sạch. Có thể bật tô sáng để tải bản có ghi chú. Kiểm tra chữ số, dấu tiếng Việt, chữ ký, bảng và trang scan. OCR tự chạy khi không có lớp chữ. Tách nhỏ nếu trang quá lớn hoặc trình duyệt thiếu bộ nhớ.
+
+DOCX sang PDF chỉ xuất chữ chính có thể tìm kiếm trên A4. Bảng chuyển thành chuỗi đoạn, bỏ hình ảnh, chữ ký, đầu chân trang và một số thành phần khác. Với tài liệu cần bố cục gốc, dùng Export PDF trong Word.
+
+Chọn hoặc thả tệp để xử lý và tải ngay trên máy. Có thể bỏ chọn tải tự động, hoặc dùng nút tải trong kết quả nếu trình duyệt chặn. Tệp người dùng được xử lý trong trình duyệt. Trang trực tuyến cần tải thư viện CDN.
+
+## Cài đặt và nhúng
+
+- Bấm **Tải ứng dụng HTML ngoại tuyến** cuối trang khi có mạng. Sau đó mở tệp HTML đã tạo bằng Chrome hoặc Edge. Không dùng riêng index.html của mã nguồn.
+- Có thể cài bằng menu trình duyệt nếu hỗ trợ PWA. Để chắc chắn dùng được khi mất mạng, hãy tải bản HTML.
+- Ưu tiên liên kết mở tab mới. Nếu nhúng iframe, nền tảng phải cho phép script và tải tệp.
+
+```html
+<a href="https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/" target="_blank" rel="noopener">Chuyển PDF ↔ Word</a>
+<iframe src="https://thucnguyen1221-glitch.github.io/cong-cu-chuyen-pdf-sang-word/" title="Chuyển PDF ↔ Word" width="100%" height="900" loading="lazy"></iframe>
+```
 
 ## 1. Cách chạy trên máy cá nhân
 
@@ -28,7 +42,7 @@ Sau đó truy cập: <http://localhost:8123>
 | --- | --- | --- |
 | **Bảo mật dữ liệu** | Tệp PDF không rời khỏi máy người dùng | Phải gửi tệp lên máy chủ, cần thông báo và xóa ngay sau khi xong |
 | **Chi phí vận hành** | 0 đồng (GitHub Pages / Netlify) | Cần Cloud Run / Render / VPS |
-| **Chất lượng bố cục phức tạp** | Rất tốt với văn bản hành chính, bảng kẻ khung, khối 2 cột NĐ 30 | Tốt hơn với dàn tạp chí nhiều cột chồng lớp, phông nhúng thiếu `ToUnicode`, OCR tốc độ cao |
+| **Chất lượng bố cục phức tạp** | Hỗ trợ văn bản hành chính, bảng kẻ khung, khối 2 cột NĐ 30 | Tốt hơn với dàn tạp chí nhiều cột chồng lớp, phông nhúng thiếu `ToUnicode`, OCR tốc độ cao |
 
 ## 4. Mức độ giữ nguyên định dạng (Trung thực & có kiểm chứng)
 
@@ -36,7 +50,7 @@ Sau đó truy cập: <http://localhost:8123>
 | --- | --- | --- |
 | **Khổ giấy, hướng trang, lề trang, ngắt trang** | Giữ khổ và hướng, suy luận lề | Đọc kích thước PDF và chèn ngắt trang ở vị trí tương ứng. Word có thể phát sinh trang mới nếu nội dung tràn. |
 | **Chữ tiếng Việt có dấu Unicode** | Giữ được hoàn toàn (với PDF chuẩn) / Một phần (nếu thiếu `ToUnicode`) | Chuẩn hóa Unicode NFC, ghép dấu tách rời; nếu gặp ký tự lỗi mã hóa (`\uFFFD`/PUA) sẽ **tô vàng và gắn chú thích** cảnh báo. |
-| **Phông, cỡ chữ, đậm, nghiêng, gạch chân, màu** | Giữ được một phần – rất cao | Ánh xạ về phông Word chuẩn (`Times New Roman`, `Arial`, `Calibri`, `Courier New`) khi phông gốc không cài trên máy và ghi chú danh sách phông đã thay thế. |
+| **Phông, cỡ chữ, đậm, nghiêng, gạch chân, màu** | Giữ được một phần | Ánh xạ về phông Word chuẩn (`Times New Roman`, `Arial`, `Calibri`, `Courier New`) khi phông gốc không cài trên máy và ghi chú danh sách phông đã thay thế. |
 | **Đoạn văn, căn lề, thụt đầu dòng và xuống dòng** | Tái tạo từ lớp chữ và tọa độ PDF | Mặc định giữ các điểm xuống dòng nhận diện được và dùng độ rộng, khoảng cách dòng đo từ PDF. Bỏ chọn **Giữ xuống dòng theo PDF** để Word tự dàn dòng. Phông thay thế, trang scan và bố cục phức tạp vẫn có thể làm thay đổi cách hiển thị. |
 | **Dòng ngày và hai khối ký của hợp đồng** | Tái tạo vị trí từ lớp chữ | Dòng địa danh, ngày tháng nhận diện được sẽ căn theo lề phải gốc. Hai nhãn đại diện nằm cùng hàng sẽ được đặt trong hai ô không viền, theo vị trí trong PDF. |
 | **Khối 2 cột Nghị định 30 (Quốc hiệu, Số/Ngày, Nơi nhận/Chữ ký)** | Giữ được hoàn toàn | Tự động nhận diện khối đối xứng đầu và cuối trang để dựng bảng 2 cột không viền; giữ nguyên đường kẻ ngắn dưới tiêu ngữ và trích yếu. |

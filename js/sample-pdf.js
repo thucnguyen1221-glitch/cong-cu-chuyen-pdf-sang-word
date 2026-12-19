@@ -1,7 +1,7 @@
 import { PDFDocument, rgb } from 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm';
 import fontkit from 'https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/+esm';
 
-const FONT_URLS = {
+export const FONT_URLS = {
   regular: [
     'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/tinos/Tinos-Regular.ttf',
     'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSerif.ttf',
@@ -22,11 +22,11 @@ const FONT_URLS = {
 
 let cachedFonts = null;
 
-async function fetchFirstAvailableFont(urls) {
+export async function fetchFirstAvailableFont(urls) {
   let lastErr = null;
   for (const url of urls) {
     try {
-      const resp = await fetch(url);
+      const resp = await fetch(window.embeddedFonts?.[url] || url);
       if (resp.ok) {
         return new Uint8Array(await resp.arrayBuffer());
       }

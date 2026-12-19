@@ -5,7 +5,7 @@ const PDFJS_WORKER_URL =
 
 function configurePdfWorker() {
   try {
-    const workerCode = `import '${PDFJS_WORKER_URL}';`;
+    const workerCode = window.pdfWorkerSource || `import '${PDFJS_WORKER_URL}';`;
     const blob = new Blob([workerCode], { type: 'text/javascript' });
     pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
   } catch {
@@ -754,6 +754,8 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
     throw new Error(`Không thể đọc cấu trúc tệp PDF (${err?.message || 'lỗi định dạng'}).`);
   }
 
+  try {
+  let pixels=0;
   const totalPages = pdfDoc.numPages;
   const pages = [];
 
@@ -774,6 +776,8 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(2, Math.round(renderViewport.width));
     canvas.height = Math.max(2, Math.round(renderViewport.height));
+    pixels+=canvas.width*canvas.height;
+    if(pixels>100000000 || canvas.width*canvas.height>16000000) throw Error('Tài liệu quá lớn cho bộ nhớ trình duyệt. Hãy chia nhỏ PDF.');
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1198,7 +1202,7 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
 
     let isScannedPage = false;
     const hasBigImage = images.some((im) => im.w * im.h > widthPt * heightPt * 0.3);
-    if (extractableCharCount < 20 && (hasBigImage || pageHasVisibleInk(canvas))) {
+    if (extractableCharCount === 0 && (hasBigImage || pageHasVisibleInk(canvas))) {
       isScannedPage = true;
       onProgress({
         currentPage: pageNumber,
@@ -1207,9 +1211,18 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
       });
       try {
         const Tesseract = await getTesseract();
-        const worker = await Tesseract.createWorker('vie', 1, { workerBlobURL: true });
-        const ocrRes = await worker.recognize(canvas);
-        await worker.terminate();
+        const local=window.localOCR;
+        const init = local ? await Tesseract.createWorker('vie',1,
+          {workerPath:local.path,workerBlobURL:false,cacheMethod:'none'}) :
+          await Tesseract.createWorker('vie', 1, { workerBlobURL: true });
+        let timer,worker;
+        try{
+          worker=await Promise.race([init,new Promise((_,reject)=>{
+            timer=setTimeout(()=>reject(Error('Hết thời gian nạp OCR.')),45000);
+          })]);
+        }catch(e){init.then(w=>w.terminate()).catch(()=>{});throw e}
+        finally{clearTimeout(timer)}
+        const ocrRes = await worker.recognize(canvas).finally(()=>worker.terminate());
 
         const ocrLines = ocrRes?.data?.lines || [];
         for (const line of ocrLines) {
@@ -1243,13 +1256,14 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
             hasEOL: true,
           });
         }
+        if (!textItems.some(item=>item.isOcr)) throw Error('Không nhận diện được chữ.');
         for (let idx = images.length - 1; idx >= 0; idx -= 1) {
           if (images[idx].w * images[idx].h > widthPt * heightPt * 0.45) {
             images.splice(idx, 1);
           }
         }
       } catch (ocrErr) {
-        console.warn('Lỗi OCR trên trang scan:', ocrErr);
+        throw Error('Không đọc được trang scan '+pageNumber+'. Kiểm tra mạng và độ rõ của ảnh. '+ocrErr.message);
       }
     }
 
@@ -1270,4 +1284,5 @@ export async function analyzePdf(arrayBuffer, onProgress = () => {}) {
   }
 
   return { totalPages, pages };
+  } finally { await pdfDoc.destroy(); }
 }

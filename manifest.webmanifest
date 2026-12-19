@@ -1,0 +1,1 @@
+{"name": "Word ↔ PDF", "short_name": "Word ↔ PDF", "scope": "./", "start_url": "./", "display": "standalone", "theme_color": "#1051ae", "background_color": "#ffffff", "icons": [{"src": "icon192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon512.png", "sizes": "512x512", "type": "image/png"}]}
