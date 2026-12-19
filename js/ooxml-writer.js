@@ -47,6 +47,7 @@ function buildRunXml(run, highlightIssues, keepPdfLines, spacingTwips = 0) {
   if (run.italic) rPr += '<w:i/>';
   if (color !== '000000') rPr += `<w:color w:val="${color}"/>`;
   if (spacingTwips) rPr += `<w:spacing w:val="${spacingTwips}"/>`;
+  if (run.raise) rPr += `<w:position w:val="${Math.round(run.raise*2)}"/>`;
   rPr += `<w:sz w:val="${szHalfPt}"/><w:szCs w:val="${szHalfPt}"/>`;
   if (highlightIssues && run.highlightIssue) {
     rPr += '<w:highlight w:val="yellow"/>';

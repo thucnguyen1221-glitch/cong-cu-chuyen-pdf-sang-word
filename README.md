@@ -4,7 +4,7 @@
 
 Thả một PDF hoặc DOCX (tối đa 50 MB). PDF sang DOCX mặc định giữ điểm xuống dòng và tải bản sạch. Có thể bật tô sáng để tải bản có ghi chú. Kiểm tra chữ số, dấu tiếng Việt, chữ ký, bảng và trang scan. OCR tự chạy khi không có lớp chữ. Tách nhỏ nếu trang quá lớn hoặc trình duyệt thiếu bộ nhớ.
 
-DOCX sang PDF chỉ xuất chữ chính có thể tìm kiếm trên A4. Bảng chuyển thành chuỗi đoạn, bỏ hình ảnh, chữ ký, đầu chân trang và một số thành phần khác. Với tài liệu cần bố cục gốc, dùng Export PDF trong Word.
+DOCX sang PDF hỗ trợ đoạn văn, cỡ chữ, đậm/nghiêng trực tiếp, ảnh PNG/JPEG nhúng và bảng đơn giản. Dàn lại bằng phông thay thế. Đầu chân trang, số tự động, mục lục, hộp chữ, chữ ký số, bố cục phức tạp và kiểu chữ kế thừa có thể bị bỏ qua hoặc thay đổi. Khi cần bản in chính xác, dùng Export PDF trong Word.
 
 Chọn hoặc thả tệp để xử lý và tải ngay trên máy. Có thể bỏ chọn tải tự động, hoặc dùng nút tải trong kết quả nếu trình duyệt chặn. Tệp người dùng được xử lý trong trình duyệt. Trang trực tuyến cần tải thư viện CDN.
 
@@ -72,3 +72,5 @@ Sau đó truy cập: <http://localhost:8123>
    find /tmp/docx_check -name "*.xml" -o -name "*.rels" | xargs xmllint --noout
    ```
 4. Mở **DevTools → Console** kiểm tra trang không phát sinh lỗi JavaScript.
+
+[Xem nguồn Chính phủ, danh sách mẫu và phạm vi kiểm thử](Kiem-thu.md)

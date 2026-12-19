@@ -161,6 +161,23 @@ function getBorderStyleForEdge(segs, isHoriz, pos, s1, s2, tol = 3.5) {
   };
 }
 
+// Giữ số chú thích nhỏ cùng dòng chữ ngay bên cạnh thay vì tạo một dòng riêng.
+function attachRaisedNotes(items) {
+  const byY=[...items].sort((a,b)=>a.baselineY-b.baselineY);
+  for(let i=0;i<byY.length;i++){
+    const n=byY[i];
+    if(!/^\d{1,3}$/.test(n.text.trim()) || n.fontSize>11) continue;
+    for(let j=i+1;j<byY.length && byY[j].baselineY-n.baselineY<=10;j++){
+      const r=byY[j], dy=r.baselineY-n.baselineY;
+      if(r.fontSize<n.fontSize*1.15 || dy<r.fontSize*.22 || dy>r.fontSize*.72)continue;
+      if(Math.min(Math.abs(r.x+r.w-n.x),Math.abs(n.x+n.w-r.x))>3)continue;
+      n.raise=dy;
+      n.baselineY=r.baselineY;
+      n.y=r.y;
+      break;
+    }
+  }
+}
 function groupItemsIntoLines(items) {
   if (!items.length) return [];
   const sorted = [...items].sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
@@ -286,6 +303,7 @@ function itemsToRuns(items, addWarningRef, tabGapSet = null, preserveGaps = fals
       text: `${prefix}${cur.text}`,
       fontFamily: cur.fontFamily,
       fontSize: cur.fontSize,
+      raise: cur.raise,
       bold: cur.bold,
       italic: cur.italic,
       underline: cur.underline,
@@ -308,7 +326,7 @@ function itemsToRuns(items, addWarningRef, tabGapSet = null, preserveGaps = fals
       last.type === 'text' &&
       last.fontFamily === run.fontFamily &&
       Math.abs(last.fontSize - run.fontSize) < 0.4 &&
-      last.bold === run.bold &&
+      last.raise === run.raise && last.bold === run.bold &&
       last.italic === run.italic &&
       last.underline === run.underline &&
       last.color === run.color &&
@@ -1654,6 +1672,7 @@ export function reconstructDocument(analyzed) {
       return null;
     };
 
+    attachRaisedNotes(page.textItems);
     const consumedTextSet = new Set();
     const consumedImageSet = new Set();
     const consumedHSegs = new Set();
@@ -1673,9 +1692,7 @@ export function reconstructDocument(analyzed) {
           .map((x) => x.text.trim())
           .join(' ');
         if (
-          (headerTexts.get(lineKey) || 0) >= 2 ||
-          /^(Trang\s*)?\d+/i.test(trimmed) ||
-          (pageNumber >= 2 && it.y < 40 && it.fontSize <= 10.5)
+          (headerTexts.get(lineKey) || 0) === pageCount
         ) {
           consumedTextSet.add(idx);
           pageHeaderItems.push(it);
@@ -1947,6 +1964,12 @@ export function reconstructDocument(analyzed) {
       }
     }
 
+    // Một số PDF có số in sát mép dưới. Đừng đẩy riêng số này sang trang tiếp.
+    const tail=pageBlocks.at(-1);
+    if (tail?.type==='paragraph' && tail.y>heightPt*.9 &&
+        /^(?:Trang\s*)?\d{1,5}$/i.test(tail.runs.map(r=>r.text||'').join('').trim())) {
+      tail.sourceSpaceBeforePt=Math.min(4,tail.sourceSpaceBeforePt ?? tail.spaceBeforePt ?? 0);
+    }
     docPages.push({
       pageNumber,
       widthPt,

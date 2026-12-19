@@ -203,11 +203,7 @@ function renderPdfPreview(analyzed, warnings) {
     tag.className = 'pdf-page-tag';
     tag.textContent = `Trang ${page.pageNumber}/${analyzed.totalPages}`;
 
-    // Clone canvas image so preview stays independent
-    const displayCanvas = document.createElement('canvas');
-    displayCanvas.width = page.previewCanvas.width;
-    displayCanvas.height = page.previewCanvas.height;
-    displayCanvas.getContext('2d').drawImage(page.previewCanvas, 0, 0);
+    const displayCanvas = page.previewCanvas;
 
     const overlay = document.createElement('div');
     overlay.className = 'pdf-highlight-layer';
@@ -486,7 +482,7 @@ async function handleSelectedFile(file) {
     save.onclick=()=>triggerBlobDownload(blob,name);
     save.hidden=false;
     save.textContent='Tải PDF';
-    updateProgress(100,'Đã tạo '+name,'Bản chữ A4. Kiểm tra lại trước khi sử dụng.');
+    updateProgress(100,'Đã tạo '+name,'Kiểm tra lại bố cục, bảng và ảnh trước khi sử dụng.');
     if(auto.checked) save.click();
   }catch(e){
     els.progressPanel.classList.add('hidden');
